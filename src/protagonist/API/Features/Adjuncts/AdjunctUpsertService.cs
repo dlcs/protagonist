@@ -52,8 +52,9 @@ public class AdjunctUpsertService(
                     await storageRepository.DecrementAdjunctStorage(adjunct.AssetId, storedSize, cancellationToken);
                 }
 
-                // External adjunct — size is irrelevant for storage limits, copy submitted value
-                dbAdjunct.Size = adjunct.Size;
+                // External adjunct — size is irrelevant for storage limits, copy submitted value. An adjunct without
+                // content has no bytes, so disregard any submitted value
+                dbAdjunct.Size = adjunct.HasContentSource() ? adjunct.Size : 0;
 
                 // No origin, so it can't be at an optimised origin
                 dbAdjunct.Optimised = false;
@@ -89,6 +90,11 @@ public class AdjunctUpsertService(
                 dbAdjunct.Size = null;
                 await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
             }
+            else if (!adjunct.HasContentSource())
+            {
+                // No content yet, so no bytes; disregard any submitted value
+                dbAdjunct.Size = 0;
+            }
 
             await dbContext.Adjuncts.AddAsync(dbAdjunct, cancellationToken);
         }
@@ -100,6 +106,25 @@ public class AdjunctUpsertService(
         }
 
         return new AdjunctDocument(dbAdjunct, existingAdjunct);
+    }
+
+    /// <summary>
+    /// Verify that no update would remove the content source ('origin' or 'externalId') of an existing adjunct. This is
+    /// a safety check to prevent accidental removal of content.
+    /// </summary>
+    /// <param name="adjuncts">Incoming adjuncts paired with existing adjunct, or null if this is a create</param>
+    /// <returns>Error message if any update would remove content source, else null</returns>
+    public static string? ValidateContentSourceNotRemoved(IEnumerable<(Adjunct Incoming, Adjunct? Existing)> adjuncts)
+    {
+        var removingContent = adjuncts
+            .Where(a => a.Existing?.HasContentSource() == true && !a.Incoming.HasContentSource())
+            .Select(a => a.Incoming.Identifier())
+            .ToList();
+
+        return removingContent.Count == 0
+            ? null
+            : "Either 'origin' or 'externalId' must be supplied when updating an adjunct that already has one. " +
+              $"Invalid: {string.Join(", ", removingContent)}";
     }
 
     private Task IncrementAdjunctCount(int customerId, int space, CancellationToken cancellationToken) =>

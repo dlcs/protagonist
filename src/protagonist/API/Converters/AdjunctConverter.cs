@@ -79,17 +79,20 @@ public static class AdjunctConverter
             Provides = hydraAdjunct.Provides,
         };
         
-        if (hydraAdjunct.Origin is not null)
+        switch (hydraAdjunct)
         {
-            dlcsAdjunct.Origin = hydraAdjunct.Origin;
-            dlcsAdjunct.SetFieldsForIngestion();
+            case { Origin: { } origin }:
+                dlcsAdjunct.Origin = origin;
+                dlcsAdjunct.SetFieldsForIngestion();
+                break;
+            case { ExternalId: { } externalId }:
+                dlcsAdjunct.ExternalId = new Uri(externalId);
+                break;
+            default:
+                // Neither 'origin' nor 'externalId' - content will be supplied in a later step
+                break;
         }
-        else
-        {
-            // by validation: if Origin is null, then ExternalId MUST not be
-            dlcsAdjunct.ExternalId = new Uri(hydraAdjunct.ExternalId!);
-        }
-        
+
         return dlcsAdjunct;
     }
     
@@ -111,7 +114,7 @@ public static class AdjunctConverter
             Asset = $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/spaces/{adjunct.AssetId.Space}/images/{adjunct.AssetId.Asset}",
             ExternalId = adjunct.ExternalId?.ToString(),
             Origin = adjunct.Origin,
-            PublicId = adjunct.ExternalId?.ToString() ??  $"{urlRoots.ResourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}",
+            PublicId = GetPublicId(adjunct, urlRoots),
             Created = adjunct.Created,
             Finished = adjunct.Finished,
             Size = adjunct.Size,
@@ -123,6 +126,16 @@ public static class AdjunctConverter
                 ? $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/adjunctQueue/batches/{adjunct.Batch}"
                 : null,
         };
+    
+    private static string? GetPublicId(Adjunct adjunct, UrlRoots urlRoots)
+    {
+        if (adjunct.ExternalId != null) return adjunct.ExternalId.ToString();
+
+        // No content source means there is nothing to serve, so no publicId
+        return adjunct.HasContentSource()
+            ? $"{urlRoots.ResourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}"
+            : null;
+    }
     
     /// <summary>
     /// Attempts to parse an asset reference from a short form ("customer/space/assetId") or full URI.

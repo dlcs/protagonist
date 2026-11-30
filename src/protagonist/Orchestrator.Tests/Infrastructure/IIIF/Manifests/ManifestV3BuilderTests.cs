@@ -639,6 +639,59 @@ public class ManifestV3BuilderTests
     }
 
     [Fact]
+    public async Task BuildManifest_NoneChannel_WithOnlyAdjunctsWithoutContentSource_NoCanvas()
+    {
+        var assetId = AssetIdGenerator.GetAssetId();
+        var asset = new Asset
+        {
+            Id = assetId,
+            MediaType = "example/example",
+            ImageDeliveryChannels = "none".GenerateDeliveryChannels(),
+            Adjuncts =
+            [
+                new Adjunct
+                {
+                    Id = "empty",
+                    IIIFLink = IIIFLinkType.SeeAlso,
+                    MediaType = "application/json",
+                    AssetId = assetId,
+                    Type = "Dataset",
+                }
+            ]
+        };
+
+        var manifestId = $"https://dlcs.test/iiif-manifest/{asset}";
+
+        var manifest = await sut.BuildManifest(manifestId, "testLabel", asset.AsList(), pathElement,
+            ManifestType.NamedQuery, CancellationToken.None);
+
+        manifest.Items.Should().BeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task BuildManifest_Adjuncts_OmitsAdjunctsWithoutContentSource()
+    {
+        var asset = GetImageAsset("iiif-img");
+        var empty = GetHostedAdjunct(asset, "empty.xml");
+        empty.Origin = null;
+        asset.Adjuncts = [GetHostedAdjunct(asset, "mets.xml"), empty];
+        var manifestId = SetupCanvasPaths(asset);
+        A.CallTo(() => assetPathGenerator.GetFullPathForRequest(A<BasicPathElements>._, A<bool>._, A<bool>._))
+            .ReturnsLazily(c =>
+            {
+                var e = (BasicPathElements) c.Arguments[0];
+                return $"https://dlcs.test/{e.RoutePrefix}/{e.CustomerPathValue}/{e.Space}/{e.AssetPath}";
+            });
+
+        var manifest = await sut.BuildManifest(manifestId, "testLabel", asset.AsList(), pathElement,
+            ManifestType.NamedQuery, CancellationToken.None);
+
+        var seeAlso = manifest.Items!.Single().SeeAlso;
+        seeAlso.Should().ContainSingle()
+            .Which.Id.Should().EndWith("/mets.xml");
+    }
+
+    [Fact]
     public async Task BuildManifest_NoneChannel_WithoutAdjuncts_NoCanvas()
     {
         var asset = new Asset

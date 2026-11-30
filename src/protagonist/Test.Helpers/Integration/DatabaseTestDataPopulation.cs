@@ -75,10 +75,10 @@ public static class DatabaseTestDataPopulation
         string profile = null, LanguageMap label = null,
         string[] language = null, string? externalId = null, DateTime? created = null,
         long? size = null, string? motivation = null, string? origin = null, string? provides = null,
-        bool optimised = false, int? batch = null)
+        bool optimised = false, int? batch = null, bool withoutContentSource = false)
     {
         asset.Result.Entity.Adjuncts ??= [];
-        externalId ??= origin == null ? "https://someHost.com/someUri" : null;
+        externalId ??= origin == null && !withoutContentSource ? "https://someHost.com/someUri" : null;
         asset.Result.Entity.Adjuncts.Add(new Adjunct
         {
             Id = id,

@@ -48,6 +48,13 @@ public class CreateOrUpdateAdjunctHandler(
                 .Where(a => a.AssetId == assetId && adjunctIds.Contains(a.Id))
                 .ToDictionaryAsync(a => a.Id, cancellationToken);
 
+        var contentSourceError = AdjunctUpsertService.ValidateContentSourceNotRemoved(
+            request.Adjuncts.Select(a => (a, existing.GetValueOrDefault(a.Id))));
+        if (contentSourceError != null)
+        {
+            return ModifyEntityResult<Adjunct[]>.Failure(contentSourceError, WriteResult.BadRequest);
+        }
+
         // trip-flag that will determine result type
         var anyUpdates = false;
 

@@ -1,6 +1,7 @@
 ﻿using CleanupHandler.Infrastructure;
 using DLCS.AWS.SQS;
 using DLCS.Core.Collections;
+using DLCS.Model.Assets;
 using DLCS.Repository;
 using DLCS.Repository.Adjuncts;
 using DLCS.Web.Logging;
@@ -50,7 +51,8 @@ public class AdjunctUpdatedHandler(
         }
     }
 
-    // We only cleanup when the adjunct has moved from hosted to unhosted
+    // We only cleanup when the adjunct has moved from hosted to unhosted. An adjunct without content source (no origin
+    // or externalId) has nothing stored, so there is nothing to clean up
     private static bool NoCleanupRequired(DLCS.Model.Assets.Adjunct adjunctBefore, DLCS.Model.Assets.Adjunct adjunctAfter) =>
-        adjunctBefore.ExternalId != null || !adjunctAfter.Origin.IsNullOrEmpty();
+        adjunctBefore.ExternalId != null || !adjunctBefore.HasContentSource() || !adjunctAfter.Origin.IsNullOrEmpty();
 }

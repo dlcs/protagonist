@@ -46,10 +46,11 @@ public class HydraAdjunctValidatorTests
     }
     
     [Fact]
-    public void ExternalId_And_Origin_Null()
+    public void ExternalId_And_Origin_Null_Valid()
     {
         var adjunct = new Adjunct
         {
+            ModelId = "valid",
             ExternalId = null,
             Origin = null,
             MediaType = "mediaType",
@@ -57,8 +58,7 @@ public class HydraAdjunctValidatorTests
             Type = "Image"
         };
         var result = sut.TestValidate(adjunct);
-        result.ShouldHaveValidationErrorFor(r => r)
-            .WithErrorMessage("Either 'origin' or 'externalId' is required, but not both");
+        result.ShouldNotHaveAnyValidationErrors();
     }
     
     [Fact]
@@ -74,7 +74,7 @@ public class HydraAdjunctValidatorTests
         };
         var result = sut.TestValidate(adjunct);
         result.ShouldHaveValidationErrorFor(r => r)
-            .WithErrorMessage("Either 'origin' or 'externalId' is required, but not both");
+            .WithErrorMessage("'origin' and 'externalId' cannot both be supplied");
     }
     
     [Fact]

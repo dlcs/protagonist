@@ -314,4 +314,47 @@ public class AdjunctUpdatedHandlerTests
         response.Should().BeTrue();
         A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustNotHaveHappened();
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://some.external.id")]
+    public async Task Handle_ReturnsTrueNoCleanup_IfValidAdjunctWithoutContentSourceBefore(string? afterExternalId)
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: afterExternalId == null ? "_empty" : "_external");
+        var adjunctId = "someAdjunct";
+        var asset = await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, externalId: afterExternalId, withoutContentSource: afterExternalId == null);
+        await dbContext.SaveChangesAsync();
+        
+        var afterAdjunct = asset.Entity.Adjuncts!.First();
+        
+        var cleanupRequest = new DeliverableUpdatedNotification<Adjunct>
+        {
+            DeliverableBeforeUpdate = new Adjunct
+            {
+                Id = adjunctId,
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.Annotations,
+                Type = "a-type",
+                AssetId = assetId,
+            },
+            DeliverableAfterUpdate = afterAdjunct
+        };
+        
+        var serialized = JsonSerializer.Serialize(cleanupRequest, settings);
+        
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(serialized)!.AsObject()
+        };
+
+        // Act
+        var sut = GetSut();
+        var response = await sut.HandleMessage(queueMessage);
+        
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustNotHaveHappened();
+    }
 }

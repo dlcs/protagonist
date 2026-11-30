@@ -187,6 +187,28 @@ public class AdjunctConverterTests
     }
 
     [Fact]
+    public void ToDlcsModel_WithoutOriginOrExternalId()
+    {
+        // Arrange
+        var hydraAdjunct = new Adjunct
+        {
+            ModelId = AdjunctId,
+            Type = "AnnotationPage",
+            MediaType = "application/json",
+            IIIFLink = "rendering",
+        };
+
+        // Act
+        var adjunct = hydraAdjunct.ToDlcsModel(Customer, Space, AssetId);
+
+        // Assert
+        adjunct.Id.Should().Be(AdjunctId);
+        adjunct.ExternalId.Should().BeNull();
+        adjunct.Origin.Should().BeNull();
+        adjunct.Ingesting.Should().BeNull();
+    }
+
+    [Fact]
     public void ToDlcsModel_WithInlineAnnotationIIIFLink()
     {
         // Arrange
@@ -339,6 +361,30 @@ public class AdjunctConverterTests
         hydra.Origin.Should().Be("https://example.com/origin");
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
+    }
+
+    [Fact]
+    public void ToHydra_WithoutContentSource_NoPublicId()
+    {
+        // Arrange
+        var domain = new DLCS.Model.Assets.Adjunct
+        {
+            Id = AdjunctId,
+            AssetId = new AssetId(Customer, Space, AssetId),
+            Type = "AnnotationPage",
+            MediaType = "application/json",
+            IIIFLink = IIIFLinkType.SeeAlso,
+            Origin = null,
+            ExternalId = null,
+        };
+
+        // Act
+        var hydra = domain.ToHydra(new UrlRoots { BaseUrl = BaseUrl, ResourceRoot = "https://dlcs.orch/" });
+
+        // Assert
+        hydra.Origin.Should().BeNull();
+        hydra.ExternalId.Should().BeNull();
+        hydra.PublicId.Should().BeNull("there is no content to serve");
     }
 
     [Fact]

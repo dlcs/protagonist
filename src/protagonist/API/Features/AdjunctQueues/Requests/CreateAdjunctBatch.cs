@@ -45,6 +45,13 @@ public class CreateAdjunctBatchHandler(
                 .FindAdjuncts(adjunctByAsset)
                 .ToListAsync(cancellationToken))
             .ToDictionary(a => (a.AssetId, a.Id));
+
+        var contentSourceError = AdjunctUpsertService.ValidateContentSourceNotRemoved(
+            request.Adjuncts.Select(a => (a, existing.GetValueOrDefault((a.AssetId, a.Id)))));
+        if (contentSourceError != null)
+        {
+            return ModifyEntityResult<AdjunctBatch>.Failure(contentSourceError, WriteResult.BadRequest);
+        }
         
         await using var transaction =
             await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
