@@ -207,7 +207,7 @@ public class ManifestV3Builder : ManifestBuilderBase<Manifest>
 
         if (annotationPage == null)
         {
-            if (asset.HasSingleDeliveryChannel(AssetDeliveryChannels.None) && GetAdjunctsWithContent(asset).Any())
+            if (asset.HasSingleDeliveryChannel(AssetDeliveryChannels.None) && !asset.Adjuncts.IsNullOrEmpty())
             {
                 logger.LogDebug("{AssetId} has 'none' channel and adjuncts - adding Canvas", asset.Id);
                 AddAdjunctsToCanvas(canvas, asset, authProbeServices);
@@ -505,17 +505,10 @@ public class ManifestV3Builder : ManifestBuilderBase<Manifest>
         return accessServices;
     }
 
-    /// <summary>
-    /// Get adjuncts that can be output on manifest. Adjuncts without content source (origin or externalId) have
-    /// nothing to serve yet, so are omitted.
-    /// </summary>
-    private static IEnumerable<Adjunct> GetAdjunctsWithContent(Asset asset)
-        => (asset.Adjuncts ?? Enumerable.Empty<Adjunct>()).Where(a => a.HasContentSource());
-
     private void AddAdjunctsToCanvas(Canvas canvas, Asset asset,
         IReadOnlyDictionary<DeliverableId, AuthProbeService2> authProbeServices)
     {
-        var adjuncts = GetAdjunctsWithContent(asset);
+        var adjuncts = asset.Adjuncts ?? Enumerable.Empty<Adjunct>();
         
         foreach (var adjunct in adjuncts)
         {
@@ -588,18 +581,17 @@ public class ManifestV3Builder : ManifestBuilderBase<Manifest>
                 Service = GetAdjunctAuthServices(adjunct, authProbeServices),
             };
 
-        string? GetAdjunctId(Adjunct adjunct)
+        string GetAdjunctId(Adjunct adjunct)
             => adjunct switch
             {
-                { Origin: null, ExternalId: { } externalUri } => externalUri.ToString(),
-                { Origin: not null, ExternalId: null } => assetPathGenerator.GetFullPathForRequest(new BasicPathElements
+                { ExternalId: { } externalUri } => externalUri.ToString(),
+                _ => assetPathGenerator.GetFullPathForRequest(new BasicPathElements
                 {
                     Space = adjunct.AssetId.Space,
                     AssetPath = $"{adjunct.AssetId.Asset}/{adjunct.Id}",
                     RoutePrefix = AdjunctRouteHandlers.RoutePrefix,
                     CustomerPathValue = adjunct.AssetId.Customer.ToString(),
                 }, includeQueryParams: false),
-                _ => null
             };
     }
 

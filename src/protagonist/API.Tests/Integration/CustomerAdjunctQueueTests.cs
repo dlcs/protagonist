@@ -1141,11 +1141,13 @@ public class CustomerAdjunctQueueTests : IClassFixture<ProtagonistAppFactory<Sta
         var batch = await response.ReadAsHydraResponseAsync<AdjunctBatch>();
         batch.Count.Should().Be(1);
         batch.Completed.Should().Be(1, "nothing to ingest so completes immediately");
+        batch.Finished.Should().NotBeNull("batch processing is complete, even though adjunct content is to come");
 
         var dbAdjunct = await dbContext.Adjuncts.AsNoTracking()
             .SingleAsync(a => a.AssetId == assetId && a.Id == "adj-no-content");
         dbAdjunct.Origin.Should().BeNull();
         dbAdjunct.ExternalId.Should().BeNull();
+        dbAdjunct.Finished.Should().BeNull("content is to be supplied in a later step");
 
         A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
                 A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Any(adj => adj.AssetId == assetId)),

@@ -54,7 +54,7 @@ public class AdjunctUpsertService(
 
                 // External adjunct — size is irrelevant for storage limits, copy submitted value. An adjunct without
                 // content has no bytes, so disregard any submitted value
-                dbAdjunct.Size = adjunct.HasContentSource() ? adjunct.Size : 0;
+                dbAdjunct.Size = adjunct.HasOriginOrExternalId() ? adjunct.Size : 0;
 
                 // No origin, so it can't be at an optimised origin
                 dbAdjunct.Optimised = false;
@@ -90,7 +90,7 @@ public class AdjunctUpsertService(
                 dbAdjunct.Size = null;
                 await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
             }
-            else if (!adjunct.HasContentSource())
+            else if (!adjunct.HasOriginOrExternalId())
             {
                 // No content yet, so no bytes; disregard any submitted value
                 dbAdjunct.Size = 0;
@@ -99,9 +99,10 @@ public class AdjunctUpsertService(
             await dbContext.Adjuncts.AddAsync(dbAdjunct, cancellationToken);
         }
 
-        if (!isHosted)
+        if (!isHosted && adjunct.HasOriginOrExternalId())
         {
-            // External adjunct — no Engine involvement, so finalise now
+            // External adjunct — no Engine involvement, so finalise now. Additionally, an adjunct without 'origin' or
+            // 'externalId' has content to come in a later step, so isn't finished
             dbAdjunct.Finished = DateTime.UtcNow;
         }
 
@@ -117,7 +118,7 @@ public class AdjunctUpsertService(
     public static string? ValidateContentSourceNotRemoved(IEnumerable<(Adjunct Incoming, Adjunct? Existing)> adjuncts)
     {
         var removingContent = adjuncts
-            .Where(a => a.Existing?.HasContentSource() == true && !a.Incoming.HasContentSource())
+            .Where(a => a.Existing?.HasOriginOrExternalId() == true && !a.Incoming.HasOriginOrExternalId())
             .Select(a => a.Incoming.Identifier())
             .ToList();
 

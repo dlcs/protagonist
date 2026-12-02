@@ -114,7 +114,7 @@ public static class AdjunctConverter
             Asset = $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/spaces/{adjunct.AssetId.Space}/images/{adjunct.AssetId.Asset}",
             ExternalId = adjunct.ExternalId?.ToString(),
             Origin = adjunct.Origin,
-            PublicId = GetPublicId(adjunct, urlRoots),
+            PublicId = adjunct.ExternalId?.ToString() ??  $"{urlRoots.ResourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}",
             Created = adjunct.Created,
             Finished = adjunct.Finished,
             Size = adjunct.Size,
@@ -126,16 +126,6 @@ public static class AdjunctConverter
                 ? $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/adjunctQueue/batches/{adjunct.Batch}"
                 : null,
         };
-    
-    private static string? GetPublicId(Adjunct adjunct, UrlRoots urlRoots)
-    {
-        if (adjunct.ExternalId != null) return adjunct.ExternalId.ToString();
-
-        // No content source means there is nothing to serve, so no publicId
-        return adjunct.HasContentSource()
-            ? $"{urlRoots.ResourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}"
-            : null;
-    }
     
     /// <summary>
     /// Attempts to parse an asset reference from a short form ("customer/space/assetId") or full URI.

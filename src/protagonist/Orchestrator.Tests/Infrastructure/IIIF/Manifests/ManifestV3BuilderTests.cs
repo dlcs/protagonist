@@ -639,7 +639,7 @@ public class ManifestV3BuilderTests
     }
 
     [Fact]
-    public async Task BuildManifest_NoneChannel_WithOnlyAdjunctsWithoutContentSource_NoCanvas()
+    public async Task BuildManifest_NoneChannel_WithOnlyAdjunctsWithoutOriginOrExternalId_CreatesCanvas()
     {
         var assetId = AssetIdGenerator.GetAssetId();
         var asset = new Asset
@@ -661,15 +661,25 @@ public class ManifestV3BuilderTests
         };
 
         var manifestId = $"https://dlcs.test/iiif-manifest/{asset}";
+        A.CallTo(() => builderUtils.GetCanvasId(asset, pathElement, A<int>._))
+            .Returns("https://dlcs.test/canvas/0");
+        A.CallTo(() => assetPathGenerator.GetFullPathForRequest(A<BasicPathElements>._, A<bool>._, A<bool>._))
+            .ReturnsLazily(c =>
+            {
+                var e = (BasicPathElements) c.Arguments[0];
+                return $"https://dlcs.test/{e.RoutePrefix}/{e.CustomerPathValue}/{e.Space}/{e.AssetPath}";
+            });
 
         var manifest = await sut.BuildManifest(manifestId, "testLabel", asset.AsList(), pathElement,
             ManifestType.NamedQuery, CancellationToken.None);
 
-        manifest.Items.Should().BeNullOrEmpty();
+        var seeAlso = manifest.Items.Should().ContainSingle().Which.SeeAlso.Should().ContainSingle().Subject;
+        seeAlso.Id.Should().Be($"https://dlcs.test/adjuncts/{assetId.Customer}/{assetId.Space}/{assetId.Asset}/empty",
+            "content will be served from the platform once supplied");
     }
 
     [Fact]
-    public async Task BuildManifest_Adjuncts_OmitsAdjunctsWithoutContentSource()
+    public async Task BuildManifest_Adjuncts_IncludesAdjunctsWithoutOriginOrExternalId()
     {
         var asset = GetImageAsset("iiif-img");
         var empty = GetHostedAdjunct(asset, "empty.xml");
@@ -687,8 +697,9 @@ public class ManifestV3BuilderTests
             ManifestType.NamedQuery, CancellationToken.None);
 
         var seeAlso = manifest.Items!.Single().SeeAlso;
-        seeAlso.Should().ContainSingle()
-            .Which.Id.Should().EndWith("/mets.xml");
+        seeAlso.Should().HaveCount(2);
+        seeAlso!.Select(s => s.Id).Should().Contain(id => id!.EndsWith("/mets.xml"))
+            .And.Contain(id => id!.EndsWith("/empty.xml"), "content will be served from the platform once supplied");
     }
 
     [Fact]

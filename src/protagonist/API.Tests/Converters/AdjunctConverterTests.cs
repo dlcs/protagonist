@@ -364,7 +364,7 @@ public class AdjunctConverterTests
     }
 
     [Fact]
-    public void ToHydra_WithoutContentSource_NoPublicId()
+    public void ToHydra_WithoutOriginOrExternalId_SetsPlatformPublicId()
     {
         // Arrange
         var domain = new DLCS.Model.Assets.Adjunct
@@ -384,7 +384,8 @@ public class AdjunctConverterTests
         // Assert
         hydra.Origin.Should().BeNull();
         hydra.ExternalId.Should().BeNull();
-        hydra.PublicId.Should().BeNull("there is no content to serve");
+        hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct",
+            "content will be served from the platform once supplied");
     }
 
     [Fact]

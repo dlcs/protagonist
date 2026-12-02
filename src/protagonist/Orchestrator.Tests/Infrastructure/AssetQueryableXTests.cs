@@ -1,5 +1,6 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
+using DLCS.Model.Assets;
 using DLCS.Model.Assets.Metadata;
 using DLCS.Repository;
 using Microsoft.EntityFrameworkCore;
@@ -135,6 +136,22 @@ public class AssetQueryableXTests
         asset.Adjuncts.Should().HaveCount(2);
         asset.Adjuncts.Should().Contain(a => a.Id == hostedAdjunctId && a.Origin == "https://example.com/hosted-origin");
         asset.Adjuncts.Should().Contain(a => a.Id == externalAdjunctId);
+    }
+
+    [Fact]
+    public async Task IncludeRelationsForProjections_ReturnsAdjunctsWithoutOriginOrExternalId()
+    {
+        var assetId = AssetIdGenerator.GetAssetId();
+        const string emptyAdjunctId = "empty-adjunct";
+        await dbContext.Images
+            .AddTestAsset(assetId)
+            .WithTestAdjunct(emptyAdjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        var asset = await dbContext.Images.Where(i => i.Id == assetId).IncludeRelationsForProjections().SingleAsync();
+
+        asset.Adjuncts.Should().ContainSingle()
+            .Which.Should().Match<Adjunct>(a => a.Id == emptyAdjunctId && a.Origin == null && a.ExternalId == null);
     }
 }
 

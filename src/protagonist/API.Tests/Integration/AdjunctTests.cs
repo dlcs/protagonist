@@ -1807,9 +1807,11 @@ public class AdjunctTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var adjunct = (await response.ReadAsHydraResponseAsync<HydraCollection<Adjunct>>()).Members!.Single();
         adjunct.Origin.Should().BeNull();
         adjunct.ExternalId.Should().BeNull();
-        adjunct.PublicId.Should().BeNull("there is no content to serve");
+        adjunct.PublicId.Should().Be($"https://dlcs.digirati.io/adjuncts/99/1/{assetId.Asset}/{adjunctId}",
+            "content will be served from the platform once supplied");
         adjunct.Size.Should().Be(0, "there is no content, submitted size is disregarded");
         adjunct.Ingesting.Should().NotBe(true, "there is nothing to ingest");
+        adjunct.Finished.Should().BeNull("content is to be supplied in a later step");
 
         var dbAdjunct = await dbContext.Adjuncts.AsNoTracking()
             .SingleAsync(a => a.AssetId == assetId && a.Id == adjunctId);
@@ -1853,6 +1855,7 @@ public class AdjunctTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
         adjunct.Origin.Should().BeNull();
         adjunct.ExternalId.Should().BeNull();
+        adjunct.Finished.Should().BeNull("content is to be supplied in a later step");
     }
 
     [Fact]
@@ -1885,8 +1888,10 @@ public class AdjunctTests : IClassFixture<ProtagonistAppFactory<Startup>>
         adjunct.MediaType.Should().Be("image/png");
         adjunct.Origin.Should().BeNull();
         adjunct.ExternalId.Should().BeNull();
-        adjunct.PublicId.Should().BeNull("there is no content to serve");
+        adjunct.PublicId.Should().Be($"https://dlcs.digirati.io/adjuncts/99/1/{assetId.Asset}/{adjunctId}",
+            "content will be served from the platform once supplied");
         adjunct.Size.Should().Be(0, "there is no content, submitted size is disregarded");
+        adjunct.Finished.Should().BeNull("content is to be supplied in a later step");
     }
 
     [Fact]
@@ -1918,6 +1923,7 @@ public class AdjunctTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
         adjunct.ExternalId.Should().Be("https://example.com/external");
         adjunct.Origin.Should().BeNull();
+        adjunct.Finished.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5), "external adjunct is finished immediately");
     }
 
     [Fact]
