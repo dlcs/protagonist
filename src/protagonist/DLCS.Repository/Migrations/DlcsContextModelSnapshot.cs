@@ -59,6 +59,9 @@ namespace DLCS.Repository.Migrations
                     b.Property<DateTime?>("Finished")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("HasUploadedContent")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("IIIFLink")
                         .IsRequired()
                         .HasColumnType("text");

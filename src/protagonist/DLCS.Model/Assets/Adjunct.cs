@@ -91,7 +91,14 @@ public class Adjunct : IDeliverable
     /// Whether this (hosted) adjunct's bytes live at an optimised origin.
     /// </summary>
     public bool Optimised { get; set; }
-    
+
+    /// <summary>
+    /// Whether this adjunct's bytes were supplied directly via the API ('/content'), rather than ingested from an
+    /// 'origin' or referenced via 'externalId'. Uploaded content is stored by DLCS in the same location as ingested
+    /// content.
+    /// </summary>
+    public bool HasUploadedContent { get; set; }
+
     /// <summary>
     /// The reason why this adjunct exists.
     /// </summary>

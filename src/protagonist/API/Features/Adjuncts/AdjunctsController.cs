@@ -1,4 +1,5 @@
-﻿using API.Converters;
+﻿using System.IO;
+using API.Converters;
 using API.Features.Adjuncts.Requests;
 using API.Features.Adjuncts.Validation;
 using API.Infrastructure;
@@ -107,6 +108,64 @@ public class AdjunctsController(
     }
 
     /// <summary>
+    /// Supply binary content for an existing adjunct. The raw request body is stored synchronously, and any 'origin'
+    /// or 'externalId' on the adjunct is cleared. The adjunct's 'mediaType' is unchanged.
+    /// </summary>
+    /// <remarks>
+    /// Sample request:
+    ///
+    ///     POST: /customers/1/spaces/1/images/my-image/adjuncts/my-adjunct/content
+    ///     Content-Type: application/octet-stream
+    ///     (binary content)
+    /// </remarks>
+    /// <returns>
+    /// A Hydra JSON-LD Adjunct object representing the adjunct. 201 if the adjunct previously had no content, else 200.
+    /// </returns>
+    [HttpPost("{adjunctId}/content")]
+    [ProducesResponseType(200, Type = typeof(Adjunct))]
+    [ProducesResponseType(201, Type = typeof(Adjunct))]
+    [ProducesResponseType(400, Type = typeof(Error))]
+    [ProducesResponseType(404, Type = typeof(Error))]
+    [ProducesResponseType(409, Type = typeof(Error))]
+    [ProducesResponseType(413, Type = typeof(Error))]
+    public async Task<IActionResult> PostAdjunctContent(int customerId, int spaceId, string imageId, string adjunctId,
+        CancellationToken cancellationToken = default)
+    {
+        const string errorTitle = "Upload adjunct content failed";
+        var assetId = new AssetId(customerId, spaceId, imageId);
+        var instance = assetId.ToString();
+        var maxSize = Settings.MaxAdjunctContentSizeBytes;
+        var tooLargeMessage = $"Adjunct content cannot exceed {maxSize} bytes";
+
+        if (Request.ContentLength > maxSize)
+        {
+            return this.HydraProblem(tooLargeMessage, instance, 413, errorTitle);
+        }
+
+        // Content-Length may be absent (e.g. chunked) so enforce the limit when reading too
+        var content = await ReadBodyWithLimit(Request.Body, maxSize, cancellationToken);
+        if (content == null)
+        {
+            return this.HydraProblem(tooLargeMessage, instance, 413, errorTitle);
+        }
+
+        if (content.Length == 0)
+        {
+            return this.HydraProblem("Adjunct content was expected in request body but found none", instance, 400,
+                errorTitle);
+        }
+
+        var uploadRequest = new UploadAdjunctContent(assetId, adjunctId, content);
+
+        return await HandleUpsert(
+            uploadRequest,
+            adjunct => adjunct.ToHydra(GetUrlRoots()),
+            instance,
+            errorTitle,
+            cancellationToken);
+    }
+
+    /// <summary>
     /// Delete an adjunct for an asset.
     /// </summary>
     /// <returns>A delete result.</returns>
@@ -119,6 +178,27 @@ public class AdjunctsController(
         var deleteRequest = new DeleteAdjunct(adjunctId, new AssetId(customerId, spaceId, imageId),  additionalDeletion);
 
         return await HandleDelete(deleteRequest);
+    }
+
+    /// <summary>
+    /// Read the request body, returning null if it exceeds <paramref name="maxSize"/> bytes
+    /// </summary>
+    private static async Task<byte[]?> ReadBodyWithLimit(Stream body, long maxSize, CancellationToken cancellationToken)
+    {
+        // Read manually rather than via IHttpMaxRequestBodySizeFeature, as that requires catching Kestrel's
+        // BadHttpRequestException and isn't supported by TestServer, so couldn't be tested.
+        // 81920 matches the Stream.CopyTo default buffer size - the largest multiple of 4096 below the 85000 byte Large
+        // Object Heap threshold. Buffer size doesn't affect the limit, which is checked on every read
+        using var memoryStream = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await body.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            if (memoryStream.Length + read > maxSize) return null;
+            memoryStream.Write(buffer, 0, read);
+        }
+
+        return memoryStream.ToArray();
     }
 
     private async Task<IActionResult> CreateOrUpdateAdjunct(int customerId, int spaceId, string imageId,

@@ -125,17 +125,29 @@ public static class AdjunctConverter
             Batch = adjunct.Batch.HasValue
                 ? $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/adjunctQueue/batches/{adjunct.Batch}"
                 : null,
+            Content = GetContent(adjunct, urlRoots),
         };
 
     /// <summary>
-    /// Get the publicId for adjunct. An adjunct without 'origin' or 'externalId' has no publicId, as there is no content
-    /// to serve yet (it is still output on IIIF manifests, which act as a skeleton that content will be added to).
+    /// Get the 'content' link for adjunct. This is only output for adjuncts whose content is, or can be, hosted by the
+    /// platform. External adjuncts' content is at their 'externalId', so the link is omitted (content can still be
+    /// POSTed to '{adjunct.@id}/content', which converts the adjunct to hosted).
+    /// </summary>
+    private static string? GetContent(Adjunct adjunct, UrlRoots urlRoots)
+        => adjunct.ExternalId == null
+            ? $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/spaces/{adjunct.AssetId.Space}/images/{adjunct.AssetId.Asset}/adjuncts/{adjunct.Id}/content"
+            : null;
+
+    /// <summary>
+    /// Get the publicId for adjunct. An adjunct without 'origin', 'externalId' or uploaded content has no publicId, as
+    /// there is no content to serve yet (it is still output on IIIF manifests, which act as a skeleton that content will
+    /// be added to).
     /// </summary>
     private static string? GetPublicId(Adjunct adjunct, UrlRoots urlRoots)
     {
         if (adjunct.ExternalId != null) return adjunct.ExternalId.ToString();
 
-        return adjunct.HasOriginOrExternalId()
+        return adjunct.HasContent()
             ? $"{urlRoots.ResourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}"
             : null;
     }

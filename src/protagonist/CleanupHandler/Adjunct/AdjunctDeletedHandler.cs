@@ -1,5 +1,6 @@
 ﻿using CleanupHandler.Infrastructure;
 using DLCS.AWS.SQS;
+using DLCS.Model.Assets;
 using DLCS.Repository;
 using DLCS.Repository.Adjuncts;
 using DLCS.Web.Logging;
@@ -25,10 +26,9 @@ public class AdjunctDeletedHandler(
         var adjunct = request.Deliverable!;
         using (LogContextHelpers.SetCorrelationId(message.MessageId))
         {
-            // This means it's not a hosted asset, so nothing to do
-            if (request.Deliverable!.Origin == null)
+            if (!adjunct.IsStoredByDlcs())
             {
-                logger.LogDebug("Adjunct {Asset}/{Adjunct} does not have an origin, so no deletion required",
+                logger.LogDebug("Adjunct {Asset}/{Adjunct} is not stored by DLCS, so no deletion required",
                     adjunct.AssetId, adjunct.Id);
                 return true;
             }

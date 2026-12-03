@@ -116,6 +116,13 @@ public class Adjunct : DlcsResource
         Range = Names.Hydra.Resource, ReadOnly = true, WriteOnly = false)]
     [JsonProperty(Order = 26, PropertyName = "batch")]
     public string? Batch { get; set; }
+
+    [HydraLink(Description = "Binary content for this adjunct can be POSTed here. Any 'origin' or 'externalId' is " +
+                             "cleared when content is supplied. Not output for adjuncts with an 'externalId', as " +
+                             "their content is not hosted by the platform.",
+        Range = Names.Hydra.Resource, ReadOnly = true, WriteOnly = false)]
+    [JsonProperty(Order = 28, PropertyName = "content")]
+    public string? Content { get; set; }
 }
 
 public class AdjunctClass : Class
@@ -140,6 +147,41 @@ public class AdjunctClass : Class
                 Method = "GET",
                 Label = "Retrieves the AdjunctBatch this adjunct was most recently submitted in",
                 Returns = "vocab:AdjunctBatch"
+            }
+        };
+
+        GetHydraLinkProperty("content").SupportedOperations = new[]
+        {
+            new Operation
+            {
+                Id = operationId + "content_upload",
+                Method = "POST",
+                Label = "Supply binary content for this adjunct, stored synchronously. Clears any 'origin' or 'externalId'",
+                Expects = Names.Owl.Nothing,
+                Returns = "vocab:Adjunct",
+                StatusCodes = new[]
+                {
+                    new Status
+                    {
+                        StatusCode = 201,
+                        Description = "Content stored, adjunct previously had no content"
+                    },
+                    new Status
+                    {
+                        StatusCode = 200,
+                        Description = "Content stored, replacing existing content"
+                    },
+                    new Status
+                    {
+                        StatusCode = 409,
+                        Description = "Adjunct is currently being ingested from its 'origin'"
+                    },
+                    new Status
+                    {
+                        StatusCode = 413,
+                        Description = "Content exceeds maximum allowed size"
+                    }
+                }
             }
         };
     }

@@ -337,6 +337,7 @@ public class AdjunctConverterTests
         hydra.Asset.Should().Be($"{BaseUrl}/customers/{Customer}/spaces/{Space}/images/{AssetId}");
         hydra.PublicId.Should().Be("https://example.com/external-adjunct");
         hydra.Batch.Should().BeNull();
+        hydra.Content.Should().BeNull("external adjunct content isn't hosted by the platform");
     }
 
     [Fact]
@@ -361,6 +362,8 @@ public class AdjunctConverterTests
         hydra.Origin.Should().Be("https://example.com/origin");
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
+        hydra.Content.Should()
+            .Be($"{BaseUrl}/customers/{Customer}/spaces/{Space}/images/{AssetId}/adjuncts/{AdjunctId}/content");
     }
 
     [Fact]
@@ -385,6 +388,35 @@ public class AdjunctConverterTests
         hydra.Origin.Should().BeNull();
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().BeNull("there is no content to serve");
+        hydra.Content.Should()
+            .Be($"{BaseUrl}/customers/{Customer}/spaces/{Space}/images/{AssetId}/adjuncts/{AdjunctId}/content",
+                "content can be supplied for an adjunct without content");
+    }
+
+    [Fact]
+    public void ToHydra_WithUploadedContent_SetsPublicId()
+    {
+        // Arrange
+        var domain = new DLCS.Model.Assets.Adjunct
+        {
+            Id = AdjunctId,
+            AssetId = new AssetId(Customer, Space, AssetId),
+            Type = "AnnotationPage",
+            MediaType = "application/json",
+            IIIFLink = IIIFLinkType.SeeAlso,
+            Origin = null,
+            ExternalId = null,
+            HasUploadedContent = true,
+        };
+
+        // Act
+        var hydra = domain.ToHydra(new UrlRoots { BaseUrl = BaseUrl, ResourceRoot = "https://dlcs.orch/" });
+
+        // Assert
+        hydra.Origin.Should().BeNull();
+        hydra.ExternalId.Should().BeNull();
+        hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
+        hydra.Content.Should().NotBeNull();
     }
 
     [Fact]

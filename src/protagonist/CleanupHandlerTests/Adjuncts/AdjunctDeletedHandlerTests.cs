@@ -142,6 +142,39 @@ public class AdjunctDeletedHandlerTests
     }
     
     [Fact]
+    public async Task Handle_ReturnsTrue_IfValidAdjunct_WithUploadedContent()
+    {
+        // Arrange
+        var cleanupRequest = new DeliverableDeletedNotification<Adjunct>
+        {
+            Deliverable = new Adjunct
+            {
+                Id = "someId",
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.Annotations,
+                Type = "a-type",
+                AssetId = new AssetId(1, 1, "someAsset"),
+                HasUploadedContent = true
+            }
+        };
+        
+        var serialized = JsonSerializer.Serialize(cleanupRequest, settings);
+        
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(serialized)!.AsObject()
+        };
+
+        // Act
+        var sut = GetSut();
+        var response = await sut.HandleMessage(queueMessage);
+        
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustHaveHappened();
+    }
+    
+    [Fact]
     public async Task Handle_ReturnsTrueWithoutDeletion_IfAdjunctInDatabase()
     {
         // Arrange

@@ -51,8 +51,9 @@ public class AdjunctUpdatedHandler(
         }
     }
 
-    // We only cleanup when the adjunct has moved from hosted to unhosted. External adjuncts and those without origin or
-    // externalId have nothing stored, so there is nothing to clean up
+    // We only cleanup when the adjunct has moved from stored by DLCS (ingested from an origin or with uploaded content)
+    // to not stored. External adjuncts and those without any content have nothing stored, so there is nothing to clean
+    // up. If still stored, the bytes are at the same location so have been, or will be, overwritten
     private static bool NoCleanupRequired(DLCS.Model.Assets.Adjunct adjunctBefore, DLCS.Model.Assets.Adjunct adjunctAfter) =>
-        !adjunctBefore.IsHosted() || !adjunctAfter.Origin.IsNullOrEmpty();
+        !adjunctBefore.IsStoredByDlcs() || adjunctAfter.IsStoredByDlcs();
 }

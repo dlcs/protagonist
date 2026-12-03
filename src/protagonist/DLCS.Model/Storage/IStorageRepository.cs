@@ -16,6 +16,12 @@ public interface IStorageRepository
     public Task DecrementAdjunctStorage(AssetId assetId, long adjunctSize, int adjunctCount, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Atomically increment <c>NumberOfStoredAdjuncts</c> in CustomerStorage (per-space and customer-wide rows) by 1.
+    /// Does not change adjunct size totals.
+    /// </summary>
+    public Task IncrementAdjunctCount(AssetId assetId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Atomically apply a signed size delta to the stored-adjunct size totals: <c>TotalSizeOfStoredAdjuncts</c> in
     /// CustomerStorage and <c>AdjunctSize</c> in ImageStorage (both clamped at zero). Does not change adjunct counts.
     /// </summary>

@@ -193,6 +193,94 @@ public class AdjunctUpdatedHandlerTests
     }
     
     [Fact]
+    public async Task Handle_ReturnsTrue_IfValidAdjunctUploadedContentToExternal()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = "someAdjunct";
+        var asset = await dbContext.Images.AddTestAsset(assetId).WithTestAdjunct(adjunctId, externalId: "https://some.external.id");
+        await dbContext.SaveChangesAsync();
+        
+        var afterAdjunct = asset.Entity.Adjuncts!.First();
+        
+        var cleanupRequest = new DeliverableUpdatedNotification<Adjunct>
+        {
+            DeliverableBeforeUpdate = new Adjunct
+            {
+                Id = adjunctId,
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.Annotations,
+                Type = "a-type",
+                AssetId = assetId,
+                HasUploadedContent = true
+            },
+            DeliverableAfterUpdate = afterAdjunct
+        };
+        
+        var serialized = JsonSerializer.Serialize(cleanupRequest, settings);
+        
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(serialized)!.AsObject()
+        };
+
+        // Act
+        var sut = GetSut();
+        var response = await sut.HandleMessage(queueMessage);
+        
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustHaveHappened();
+    }
+    
+    [Theory]
+    [InlineData("https://some.origin", false)]
+    [InlineData(null, true)]
+    public async Task Handle_ReturnsTrueNoCleanup_IfStillStoredAfterUpdate(string? beforeOrigin,
+        bool beforeUploaded)
+    {
+        // Arrange - before was either hosted or had uploaded content, after has uploaded content (e.g. '/content' POST
+        // or metadata-only update). Content is at the same location so must not be deleted
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: beforeUploaded ? "_uploaded" : "_hosted");
+        var adjunctId = "someAdjunct";
+        var asset = await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, hasUploadedContent: true);
+        await dbContext.SaveChangesAsync();
+        
+        var afterAdjunct = asset.Entity.Adjuncts!.First();
+        
+        var cleanupRequest = new DeliverableUpdatedNotification<Adjunct>
+        {
+            DeliverableBeforeUpdate = new Adjunct
+            {
+                Id = adjunctId,
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.Annotations,
+                Type = "a-type",
+                AssetId = assetId,
+                Origin = beforeOrigin,
+                HasUploadedContent = beforeUploaded
+            },
+            DeliverableAfterUpdate = afterAdjunct
+        };
+        
+        var serialized = JsonSerializer.Serialize(cleanupRequest, settings);
+        
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(serialized)!.AsObject()
+        };
+
+        // Act
+        var sut = GetSut();
+        var response = await sut.HandleMessage(queueMessage);
+        
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustNotHaveHappened();
+    }
+    
+    [Fact]
     public async Task Handle_ReturnsTrueNoCleanup_IfValidAdjunctExternalToHosted()
     {
         // Arrange

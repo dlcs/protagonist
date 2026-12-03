@@ -166,8 +166,12 @@ public class MemoryAssetTracker(
 
     private async Task<OrchestrationAdjunct> ConvertAdjunctToTrackedAdjunct(AssetId assetId, Adjunct adjunct)
     {
-        var origin = adjunct.Origin.ThrowIfNullOrEmpty(nameof(adjunct.Origin));
-        var cos = await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin);
+        // Adjuncts with content uploaded via the API (or without content) have no origin. Their content, if any, is in
+        // DLCS storage, so they can never be at an optimised origin
+        var origin = string.IsNullOrEmpty(adjunct.Origin) ? null : adjunct.Origin;
+        var optimisedOrigin = origin != null &&
+                              (await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin))
+                              .Optimised;
         var orchestrationAdjunct = new OrchestrationAdjunct
         {
             Id = adjunct.Id,
@@ -175,7 +179,7 @@ public class MemoryAssetTracker(
             Origin = origin,
             IIIFLink = adjunct.IIIFLink,
             MediaType = new StringValues(adjunct.MediaType),
-            OptimisedOrigin = cos.Optimised,
+            OptimisedOrigin = optimisedOrigin,
             Roles = adjunct.GetDeliverableRoles(),
             Metadata = GetMetadataIfRequired(adjunct.Asset!),
         };

@@ -41,12 +41,29 @@ public class AdjunctUpsertService(
         if (dbAdjunct != null)
         {
             existingAdjunct = dbAdjunct.Clone();
+            var wasStored = dbAdjunct.IsStoredByDlcs();
 
-            if (!isHosted)
+            // Content uploaded via '/content' is retained unless replaced by a new 'origin' or 'externalId', so that
+            // metadata-only updates don't lose it
+            var keepUploadedContent = dbAdjunct.HasUploadedContent && !adjunct.HasOriginOrExternalId();
+
+            if (isHosted)
             {
-                if (dbAdjunct.IsHosted())
+                if (!wasStored)
                 {
-                    // Was hosted, now external — decrement count and reduce stored size. Optimised adjuncts were
+                    // Was external or without content, now hosted — reset size so Engine calculates from scratch
+                    dbAdjunct.Size = null;
+                    await storageRepository.IncrementAdjunctCount(adjunct.AssetId, cancellationToken);
+                }
+
+                // Otherwise was already stored (ingested or uploaded), so already counted. Size is retained as Engine
+                // calculates the stored size delta from it
+            }
+            else if (!keepUploadedContent)
+            {
+                if (wasStored)
+                {
+                    // Was stored, now external — decrement count and reduce stored size. Optimised adjuncts were
                     // never counted towards size (their bytes stayed in the origin), so only reduce size for others.
                     var storedSize = dbAdjunct.CountsTowardStoredSize() ? dbAdjunct.Size ?? 0 : 0;
                     await storageRepository.DecrementAdjunctStorage(adjunct.AssetId, storedSize, cancellationToken);
@@ -59,12 +76,8 @@ public class AdjunctUpsertService(
                 // No origin, so it can't be at an optimised origin
                 dbAdjunct.Optimised = false;
             }
-            else if (!dbAdjunct.IsHosted())
-            {
-                // Was external, now hosted — reset size so Engine calculates from scratch
-                dbAdjunct.Size = null;
-                await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
-            }
+
+            dbAdjunct.HasUploadedContent = keepUploadedContent;
 
             dbAdjunct.MediaType = adjunct.MediaType;
             dbAdjunct.IIIFLink = adjunct.IIIFLink;
@@ -88,7 +101,7 @@ public class AdjunctUpsertService(
             {
                 // Engine will set the real size; disregard any submitted value
                 dbAdjunct.Size = null;
-                await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
+                await storageRepository.IncrementAdjunctCount(adjunct.AssetId, cancellationToken);
             }
             else if (!adjunct.HasOriginOrExternalId())
             {
@@ -127,14 +140,6 @@ public class AdjunctUpsertService(
             : "Either 'origin' or 'externalId' must be supplied when updating an adjunct that already has one. " +
               $"Invalid: {string.Join(", ", removingContent)}";
     }
-
-    private Task IncrementAdjunctCount(int customerId, int space, CancellationToken cancellationToken) =>
-        dbContext.CustomerStorages
-            .Where(cs => cs.Customer == customerId && (cs.Space == null || cs.Space == space))
-            .UpdateFromQueryAsync(cs => new CustomerStorage
-            {
-                NumberOfStoredAdjuncts = cs.NumberOfStoredAdjuncts + 1
-            }, cancellationToken);
 
     /// <summary>
     /// Sends engine ingest and deliverable-modified notifications for a processed set of adjuncts.

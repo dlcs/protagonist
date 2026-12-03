@@ -47,6 +47,11 @@ public class HydraAdjunctValidator : AbstractValidator<DLCS.HydraModel.Adjunct>
             .Must(a => !apiSettings.Value.DoesResourceIdContainRestrictedCharacters(a))
             .WithMessage($"Adjunct id contains at least one of the following restricted characters. Invalid values are: {apiSettings.Value.RestrictedResourceIdCharacterString}");
         
+        RuleFor(a => a.ModelId)
+            .Must(a => a == null || !ReservedIds.Contains(a))
+            .WithMessage((_, id) =>
+                $"Adjunct id '{id}' is reserved. Reserved ids are: '{string.Join("', '", ReservedIds.Order())}'");
+
         RuleFor(a => a.Type)
             .NotEmpty()
             .WithMessage("'@type' is required");
@@ -61,6 +66,16 @@ public class HydraAdjunctValidator : AbstractValidator<DLCS.HydraModel.Adjunct>
             .When(a => a.IIIFLink == IIIFLinkType.Annotations.GetDescription())
             .WithMessage($"When 'iiifLink' is '{IIIFLinkType.Annotations.GetDescription()}', the '@type' must be 'AnnotationPage'");
     }
+
+    /// <summary>
+    /// Adjunct ids that cannot be used as they are reserved (e.g. for sub-resources of adjuncts). Compared
+    /// case-insensitively.
+    /// </summary>
+    public static readonly IReadOnlySet<string> ReservedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        // Sub-resource for supplying adjunct binary content - /adjuncts/{id}/content
+        "content",
+    };
 
     private readonly List<string> validIIIFLinkTypes =
         Enum.GetValues<IIIFLinkType>().Select(a => a.GetDescription()).ToList();

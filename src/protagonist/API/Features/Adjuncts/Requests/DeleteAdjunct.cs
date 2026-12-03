@@ -38,7 +38,7 @@ public class DeleteAdjunctHandler(DlcsContext dbContext, IStorageRepository stor
 
         dbContext.Adjuncts.Remove(adjunct);
 
-        if (adjunct.IsHosted())
+        if (adjunct.IsStoredByDlcs())
         {
             // Optimised adjuncts count towards the adjunct count but not its size (their bytes stay in the origin)
             var storedSize = adjunct.CountsTowardStoredSize() ? adjunct.Size ?? 0 : 0;

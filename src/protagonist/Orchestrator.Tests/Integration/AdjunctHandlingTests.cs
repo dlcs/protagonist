@@ -153,6 +153,29 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
     }
     
     [Fact]
+    public async Task Get_UploadedContent_ReturnsAdjunctFromDLCSStorage()
+    {
+        // Arrange - adjunct content uploaded via API has no origin
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_UploadedContent_ReturnsAdjunctFromDLCSStorage);
+        await dbContext.Images.AddTestAsset(id, mediaType: "text/plain",
+            origin: $"{stubAddress}/testfile", imageDeliveryChannels: deliveryChannelsForFile)
+            .WithTestAdjunct(adjunctId, hasUploadedContent: true);
+
+        await dbContext.SaveChangesAsync();
+
+        var expectedPath = new Uri($"https://protagonist-storage.s3.eu-west-1.amazonaws.com/{id}/adjuncts/{adjunctId}");
+
+        // Act
+        var response = await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var proxyResponse = await response.Content.ReadFromJsonAsync<ProxyResponse>();
+        proxyResponse.Uri.Should().Be(expectedPath);
+    }
+
+    [Fact]
     public async Task Get_DoesNotForwardCdnOriginVerifyHeader_ToOrigin()
     {
         // Arrange
