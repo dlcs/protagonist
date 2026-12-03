@@ -1777,4 +1777,259 @@ public class AdjunctTests : IClassFixture<ProtagonistAppFactory<Startup>>
         imageStorage.AdjunctSize.Should().Be(500, "external adjunct deletion should not affect image storage adjunct size");
     }
 
+    [Fact]
+    public async Task PostAdjunct_CreatesAdjunct_WithoutContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.CustomerStorages.AddTestCustomerStorage();
+        await dbContext.Images.AddTestAsset(assetId);
+        await dbContext.SaveChangesAsync();
+
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        var json = $$"""
+                     {
+                       "id": "{{adjunctId}}",
+                       "@type": "Image",
+                       "iiifLink": "seeAlso",
+                       "mediaType": "image/jpeg",
+                       "size": 123
+                     }
+                     """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PostAsync($"{assetId.ToApiResourcePath()}/adjuncts",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var adjunct = (await response.ReadAsHydraResponseAsync<HydraCollection<Adjunct>>()).Members!.Single();
+        adjunct.Origin.Should().BeNull();
+        adjunct.ExternalId.Should().BeNull();
+        adjunct.PublicId.Should().BeNull("there is no content to serve");
+        adjunct.Size.Should().Be(0, "there is no content, submitted size is disregarded");
+        adjunct.Ingesting.Should().NotBe(true, "there is nothing to ingest");
+        adjunct.Finished.Should().BeNull("content is to be supplied in a later step");
+
+        var dbAdjunct = await dbContext.Adjuncts.AsNoTracking()
+            .SingleAsync(a => a.AssetId == assetId && a.Id == adjunctId);
+        dbAdjunct.Origin.Should().BeNull();
+        dbAdjunct.ExternalId.Should().BeNull();
+
+        var storage = await dbContext.CustomerStorages
+            .SingleAsync(cs => cs.Customer == assetId.Customer && cs.Space == null);
+        storage.NumberOfStoredAdjuncts.Should().Be(0, "adjunct without content is not tracked in hosted storage count");
+
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Any(adj => adj.AssetId == assetId)),
+                A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task PutAdjunct_CreatesAdjunct_WithoutContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId);
+        await dbContext.SaveChangesAsync();
+
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        const string json = """
+                            {
+                              "@type": "Image",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "image/jpeg"
+                            }
+                            """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PutAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.Origin.Should().BeNull();
+        adjunct.ExternalId.Should().BeNull();
+        adjunct.Finished.Should().BeNull("content is to be supplied in a later step");
+    }
+
+    [Fact]
+    public async Task PutAdjunct_UpdatesAdjunct_WithoutContentSource_WhenExistingHasNoContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        const string json = """
+                            {
+                              "@type": "Image",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "image/png",
+                              "size": 50
+                            }
+                            """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PutAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.MediaType.Should().Be("image/png");
+        adjunct.Origin.Should().BeNull();
+        adjunct.ExternalId.Should().BeNull();
+        adjunct.PublicId.Should().BeNull("there is no content to serve");
+        adjunct.Size.Should().Be(0, "there is no content, submitted size is disregarded");
+        adjunct.Finished.Should().BeNull("content is to be supplied in a later step");
+    }
+
+    [Fact]
+    public async Task PutAdjunct_UpdatesAdjunct_AddingExternalId_WhenExistingHasNoContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        const string json = """
+                            {
+                              "@type": "Image",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "image/jpeg",
+                              "externalId": "https://example.com/external"
+                            }
+                            """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PutAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.ExternalId.Should().Be("https://example.com/external");
+        adjunct.Origin.Should().BeNull();
+        adjunct.Finished.Should().BeCloseTo(DateTime.UtcNow, TimeSpan.FromSeconds(5), "external adjunct is finished immediately");
+    }
+
+    [Fact]
+    public async Task PutAdjunct_UpdatesAdjunct_AddingOrigin_WhenExistingHasNoContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.CustomerStorages.AddTestCustomerStorage();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Single().AssetId == assetId),
+                A<CancellationToken>._))
+            .ReturnsLazily(_ => Task.FromResult(1));
+
+        const string json = """
+                            {
+                              "@type": "Image",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "image/jpeg",
+                              "origin": "https://example.com/origin.jpg"
+                            }
+                            """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PutAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.Origin.Should().Be("https://example.com/origin.jpg");
+        adjunct.Ingesting.Should().BeTrue("the adjunct was sent to engine for ingestion");
+
+        var storage = await dbContext.CustomerStorages
+            .SingleAsync(cs => cs.Customer == assetId.Customer && cs.Space == null);
+        storage.NumberOfStoredAdjuncts.Should().Be(1, "adjunct is now hosted so increments count");
+    }
+
+    [Theory]
+    [InlineData("https://example.com/origin.jpg", null)]
+    [InlineData(null, "https://example.com/external")]
+    public async Task PutAdjunct_Returns400_WhenRemovingContentSource(string? origin, string? externalId)
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: origin == null ? "_external" : "_hosted");
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, origin: origin, externalId: externalId, mediaType: "image/jpeg");
+        await dbContext.SaveChangesAsync();
+
+        const string json = """
+                            {
+                              "@type": "Image",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "image/png"
+                            }
+                            """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PutAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
+        error.Detail.Should().StartWith(
+            "Either 'origin' or 'externalId' must be supplied when updating an adjunct that already has one");
+
+        var dbAdjunct = await dbContext.Adjuncts.AsNoTracking()
+            .SingleAsync(a => a.AssetId == assetId && a.Id == adjunctId);
+        dbAdjunct.MediaType.Should().Be("image/jpeg", "adjunct was not updated");
+        dbAdjunct.Origin.Should().Be(origin);
+        dbAdjunct.ExternalId?.ToString().Should().Be(externalId);
+    }
+
+    [Fact]
+    public async Task PostAdjunct_Returns400_WhenBothOriginAndExternalIdSupplied()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId);
+        await dbContext.SaveChangesAsync();
+
+        var json = $$"""
+                     {
+                       "id": "{{AdjunctIdGenerator.GetAdjunctId()}}",
+                       "@type": "Image",
+                       "iiifLink": "seeAlso",
+                       "mediaType": "image/jpeg",
+                       "origin": "https://example.com/origin.jpg",
+                       "externalId": "https://example.com/external"
+                     }
+                     """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PostAsync($"{assetId.ToApiResourcePath()}/adjuncts",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
+        error.Detail.Should().Be("'origin' and 'externalId' cannot both be supplied");
+    }
 }

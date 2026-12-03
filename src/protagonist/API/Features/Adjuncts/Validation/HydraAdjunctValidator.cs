@@ -20,9 +20,10 @@ public class HydraAdjunctValidator : AbstractValidator<DLCS.HydraModel.Adjunct>
         RuleFor(a => a.MediaType).NotEmpty()
             .WithMessage("'mediaType' is required");
         
-        RuleFor(a=>a)
-            .Must(a=>a is ({ExternalId:not null} or {Origin:not null}) and not {ExternalId:not null, Origin:not null})
-            .WithMessage("Either 'origin' or 'externalId' is required, but not both");
+        // Neither is permitted - content can be supplied in a later step
+        RuleFor(a => a)
+            .Must(a => a is not { ExternalId: not null, Origin: not null })
+            .WithMessage("'origin' and 'externalId' cannot both be supplied");
         
         RuleFor(a => a.ExternalId)
             .Must(a => Uri.IsWellFormedUriString(a, UriKind.Absolute))

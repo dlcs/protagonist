@@ -1110,4 +1110,130 @@ public class CustomerAdjunctQueueTests : IClassFixture<ProtagonistAppFactory<Sta
     /// </summary>
     private static int ParseBatchId(AdjunctBatch batch)
         => batch.GetLastPathElementAsInt()!.Value;
+
+    [Fact]
+    public async Task PostAdjunctBatch_Returns201_ForAdjunctWithoutContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId);
+        await dbContext.SaveChangesAsync();
+
+        var json = $$"""
+                     {
+                       "member": [{
+                         "id": "adj-no-content",
+                         "asset": "{{assetId}}",
+                         "@type": "Image",
+                         "mediaType": "image/jpeg",
+                         "iiifLink": "seeAlso"
+                       }]
+                     }
+                     """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PostAsync($"/customers/{assetId.Customer}/adjunctQueue",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var batch = await response.ReadAsHydraResponseAsync<AdjunctBatch>();
+        batch.Count.Should().Be(1);
+        batch.Completed.Should().Be(1, "nothing to ingest so completes immediately");
+        batch.Finished.Should().NotBeNull("batch processing is complete, even though adjunct content is to come");
+
+        var dbAdjunct = await dbContext.Adjuncts.AsNoTracking()
+            .SingleAsync(a => a.AssetId == assetId && a.Id == "adj-no-content");
+        dbAdjunct.Origin.Should().BeNull();
+        dbAdjunct.ExternalId.Should().BeNull();
+        dbAdjunct.Finished.Should().BeNull("content is to be supplied in a later step");
+
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Any(adj => adj.AssetId == assetId)),
+                A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task PostAdjunctBatch_Returns201_AddingContentSource_WhenExistingHasNone()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct("adj-existing", withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        var json = $$"""
+                     {
+                       "member": [{
+                         "id": "adj-existing",
+                         "asset": "{{assetId}}",
+                         "@type": "Image",
+                         "mediaType": "image/jpeg",
+                         "iiifLink": "seeAlso",
+                         "externalId": "https://example.com/new.jpg"
+                       }]
+                     }
+                     """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PostAsync($"/customers/{assetId.Customer}/adjunctQueue",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var dbAdjunct = await dbContext.Adjuncts.AsNoTracking()
+            .SingleAsync(a => a.AssetId == assetId && a.Id == "adj-existing");
+        dbAdjunct.ExternalId.Should().Be(new Uri("https://example.com/new.jpg"));
+    }
+
+    [Fact]
+    public async Task PostAdjunctBatch_Returns400_WhenRemovingContentSource()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct("adj-existing", externalId: "https://example.com/old.jpg")
+            .WithTestAdjunct("adj-other", withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        var json = $$"""
+                     {
+                       "member": [{
+                         "id": "adj-existing",
+                         "asset": "{{assetId}}",
+                         "@type": "Image",
+                         "mediaType": "image/png",
+                         "iiifLink": "seeAlso"
+                       },
+                       {
+                         "id": "adj-other",
+                         "asset": "{{assetId}}",
+                         "@type": "Image",
+                         "mediaType": "image/png",
+                         "iiifLink": "seeAlso",
+                         "externalId": "https://example.com/other.jpg"
+                       }]
+                     }
+                     """;
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer)
+            .PostAsync($"/customers/{assetId.Customer}/adjunctQueue",
+                new StringContent(json, Encoding.UTF8, "application/json"));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
+        error.Detail.Should().Contain("adj-existing").And.NotContain("adj-other");
+
+        var dbAdjuncts = await dbContext.Adjuncts.AsNoTracking()
+            .Where(a => a.AssetId == assetId)
+            .ToDictionaryAsync(a => a.Id);
+        dbAdjuncts["adj-existing"].ExternalId.Should().Be(new Uri("https://example.com/old.jpg"));
+        dbAdjuncts["adj-existing"].Batch.Should().BeNull("no batch created");
+        dbAdjuncts["adj-other"].ExternalId.Should().BeNull("whole batch rejected");
+    }
 }

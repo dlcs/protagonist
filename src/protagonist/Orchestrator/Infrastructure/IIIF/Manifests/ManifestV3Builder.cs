@@ -581,18 +581,17 @@ public class ManifestV3Builder : ManifestBuilderBase<Manifest>
                 Service = GetAdjunctAuthServices(adjunct, authProbeServices),
             };
 
-        string? GetAdjunctId(Adjunct adjunct)
+        string GetAdjunctId(Adjunct adjunct)
             => adjunct switch
             {
-                { Origin: null, ExternalId: { } externalUri } => externalUri.ToString(),
-                { Origin: not null, ExternalId: null } => assetPathGenerator.GetFullPathForRequest(new BasicPathElements
+                { ExternalId: { } externalUri } => externalUri.ToString(),
+                _ => assetPathGenerator.GetFullPathForRequest(new BasicPathElements
                 {
                     Space = adjunct.AssetId.Space,
                     AssetPath = $"{adjunct.AssetId.Asset}/{adjunct.Id}",
                     RoutePrefix = AdjunctRouteHandlers.RoutePrefix,
                     CustomerPathValue = adjunct.AssetId.Customer.ToString(),
                 }, includeQueryParams: false),
-                _ => null
             };
     }
 

@@ -9,6 +9,16 @@ public static class AdjunctX
     public static bool IsHosted(this Adjunct adjunct) => !string.IsNullOrWhiteSpace(adjunct.Origin);
 
     /// <summary>
+    /// Returns true if the adjunct has an 'origin' (hosted) or an 'externalId' (external).
+    /// </summary>
+    /// <remarks>
+    /// Adjuncts can be created without either, with binary content supplied in a later step. This only checks for
+    /// 'origin' / 'externalId' - it does not indicate whether the adjunct has content, as content supplied directly
+    /// (rather than ingested from an origin) leaves both empty.
+    /// </remarks>
+    public static bool HasOriginOrExternalId(this Adjunct adjunct) => adjunct.IsHosted() || adjunct.ExternalId != null;
+
+    /// <summary>
     /// Returns true if the adjunct's bytes count towards a customer's stored-adjunct <em>size</em>.
     /// </summary>
     /// <remarks>
