@@ -99,6 +99,12 @@ public class MemoryAssetTracker(
 
             if (orchestrationAdjunct != null)
             {
+                if (orchestrationAdjunct.Origin == null)
+                {
+                    // No content yet (or external) - cache briefly, so content uploaded later is served promptly
+                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(cacheSettings.GetTtl(CacheDuration.Short));
+                }
+
                 return orchestrationAdjunct;
             }
 

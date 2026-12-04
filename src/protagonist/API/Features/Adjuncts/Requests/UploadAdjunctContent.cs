@@ -7,6 +7,7 @@ using DLCS.AWS.S3.Models;
 using DLCS.Core;
 using DLCS.Core.Types;
 using DLCS.Model.Assets;
+using DLCS.Model.Storage;
 using DLCS.Repository;
 using DLCS.Repository.Adjuncts;
 using MediatR;
@@ -34,6 +35,7 @@ public class UploadAdjunctContentHandler(
     DlcsContext dbContext,
     IBucketWriter bucketWriter,
     IStorageKeyGenerator storageKeyGenerator,
+    IStorageRepository storageRepository,
     AdjunctUpsertService adjunctUpsertService,
     ILogger<UploadAdjunctContentHandler> logger)
     : IRequestHandler<UploadAdjunctContent, ModifyEntityResult<Adjunct>>
@@ -69,6 +71,17 @@ public class UploadAdjunctContentHandler(
             return ModifyEntityResult<Adjunct>.Failure(
                 $"Content for {dbAdjunct.Identifier()} must be valid UTF-8 JSON, without a byte-order mark, as its 'iiifLink' is 'annotations'",
                 WriteResult.BadRequest);
+        }
+
+        // Uploaded content is held by the DLCS so counts towards the customer's storage. Check it fits before storing
+        // it, as once stored it can be served. Content it replaces that already counts is excluded
+        var replacedSize = dbAdjunct.CountsTowardStoredSize() ? dbAdjunct.Size ?? 0 : 0;
+        var storageMetrics = await storageRepository.GetStorageMetrics(request.AssetId.Customer, cancellationToken);
+        if (!storageMetrics.CanStoreAssetSize(request.Content.Length, replacedSize))
+        {
+            return ModifyEntityResult<Adjunct>.Failure(
+                $"Unable to store content for {dbAdjunct.Identifier()} as the storage policy size limit would be exceeded: maximum is {storageMetrics.MaximumTotalSizeOfStoredImages} bytes",
+                WriteResult.StorageLimitExceeded);
         }
 
         var hadContent = dbAdjunct.HasContent();

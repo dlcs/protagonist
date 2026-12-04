@@ -127,6 +127,7 @@ public class AdjunctsController(
     [ProducesResponseType(404, Type = typeof(Error))]
     [ProducesResponseType(409, Type = typeof(Error))]
     [ProducesResponseType(413, Type = typeof(Error))]
+    [ProducesResponseType(507, Type = typeof(Error))]
     public async Task<IActionResult> PostAdjunctContent(int customerId, int spaceId, string imageId, string adjunctId,
         CancellationToken cancellationToken = default)
     {

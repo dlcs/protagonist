@@ -4,7 +4,9 @@ using DLCS.Core.Caching;
 using DLCS.Core.Types;
 using DLCS.Model.Assets;
 using DLCS.Model.Customers;
+using LazyCache;
 using LazyCache.Mocks;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Orchestrator.Assets;
@@ -672,6 +674,45 @@ public class MemoryAssetTrackerTests
         result.Origin.Should().Be(origin, "as per repo setting");
         result.MediaType.ToString().Should().Be("application/json", "as per repo setting");
         result.OptimisedOrigin.Should().Be(true, "as per cos repo setting");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("https://example.org/origin", false)]
+    public async Task GetOrchestrationAdjunct_CachesBriefly_IfNoContent(string? origin, bool expectShortTtl)
+    {
+        // Arrange - an adjunct without content may have content uploaded, so shouldn't be cached for long
+        var assetId = new AssetId(1, 1, nameof(GetOrchestrationAdjunct_CachesBriefly_IfNoContent));
+        const string adjunctId = "adjunct";
+        A.CallTo(() => adjunctRepository.GetAdjunct(adjunctId, assetId, false)).Returns(
+            new Adjunct
+            {
+                Id = adjunctId, AssetId = assetId, Origin = origin, MediaType = "text/plain",
+                IIIFLink = IIIFLinkType.SeeAlso, Type = "Text", Asset = new Asset()
+            });
+        var cacheSettings = new CacheSettings();
+        var cacheEntry = A.Fake<ICacheEntry>();
+        var appCache = A.Fake<IAppCache>();
+        A.CallTo(() => appCache.GetOrAddAsync(A<string>._, A<Func<ICacheEntry, Task<OrchestrationAdjunct>>>._,
+                A<MemoryCacheEntryOptions>._))
+            .ReturnsLazily(call => call.GetArgument<Func<ICacheEntry, Task<OrchestrationAdjunct>>>(1)!(cacheEntry));
+        var trackerSut = new MemoryAssetTracker(assetRepository, adjunctRepository, appCache, thumbRepository,
+            customerOriginStrategyRepository, Options.Create(new OrchestratorSettings { Caching = cacheSettings }),
+            new NullLogger<MemoryAssetTracker>());
+
+        // Act
+        await trackerSut.GetOrchestrationAdjunct(adjunctId, assetId);
+
+        // Assert
+        if (expectShortTtl)
+        {
+            cacheEntry.AbsoluteExpirationRelativeToNow.Should()
+                .Be(TimeSpan.FromSeconds(cacheSettings.GetTtl(CacheDuration.Short)));
+        }
+        else
+        {
+            A.CallToSet(() => cacheEntry.AbsoluteExpirationRelativeToNow).MustNotHaveHappened();
+        }
     }
 
     [Fact]

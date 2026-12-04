@@ -193,6 +193,11 @@ public class AdjunctClass : Class
                     {
                         StatusCode = 413,
                         Description = "Content exceeds maximum allowed size"
+                    },
+                    new Status
+                    {
+                        StatusCode = 507,
+                        Description = "Storing the content would exceed the customer's storage policy"
                     }
                 }
             }

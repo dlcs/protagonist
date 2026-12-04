@@ -71,8 +71,10 @@ public class FileChannelWorker(
         {
             if (customerOriginStrategy.Optimised)
             {
-                // The adjunct bytes remain in the (optimised) origin - Protagonist isn't storing them, so they
-                // don't count towards the customer's stored-adjunct size. We still record the adjunct's size.
+                // The adjunct bytes remain in the (optimised) origin - Protagonist isn't copying them. A customer's own
+                // optimised origin doesn't count towards their stored-adjunct size, but uploaded content is held in
+                // the DLCS origin bucket so does (the API checked it against the storage policy on upload). We
+                // record the adjunct's size either way.
                 long? contentSize;
                 if (isAnnotation)
                 {
@@ -89,7 +91,7 @@ public class FileChannelWorker(
                     contentSize = await GetOptimisedAdjunctSize(ingestionContext, cancellationToken);
                 }
 
-                RecordAdjunctSizeChange(ingestionContext, contentSize, isOptimised: true);
+                RecordAdjunctSizeChange(ingestionContext, contentSize, isOptimised: !adjunct.HasUploadedContent());
                 return IngestResultStatus.Success;
             }
 
@@ -134,8 +136,9 @@ public class FileChannelWorker(
     /// the customer's stored-adjunct size totals (<see cref="AdjunctIngestionContext.StoredSizeDelta"/>).
     /// </summary>
     /// <remarks>
-    /// The delta is <c>newContribution - prevContribution</c>. Optimised adjuncts keep their bytes in the origin so
-    /// contribute 0 regardless of size; this correctly decrements when a hosted adjunct moves to an optimised origin,
+    /// The delta is <c>newContribution - prevContribution</c>. Optimised adjuncts keep their bytes in the customer's
+    /// origin so contribute 0 regardless of size (<see cref="Adjunct.Optimised"/> records this, so uploaded content -
+    /// held by the DLCS - isn't flagged as optimised even though it's served from where it was uploaded); this correctly decrements when a hosted adjunct moves to an optimised origin,
     /// and increments in the reverse direction. Must be called with the adjunct's <em>pre-ingest</em> DB values still
     /// in place (i.e. before this method overwrites them).
     /// </remarks>

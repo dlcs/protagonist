@@ -48,6 +48,15 @@ public class AdjunctUpsertService(
             // that updating other fields doesn't lose it
             var keepUploadedContent = dbAdjunct.HasUploadedContent() && !adjunct.HasContent();
 
+            // Uploaded content is only checked to be valid JSON (which Orchestrator requires for 'annotations') when
+            // ingested as 'annotations'. Re-ingest kept content when it becomes 'annotations', so Engine validates it
+            if (keepUploadedContent && adjunct.IIIFLink == IIIFLinkType.Annotations &&
+                dbAdjunct.IIIFLink != IIIFLinkType.Annotations)
+            {
+                requiresIngest = true;
+                dbAdjunct.SetFieldsForIngestion();
+            }
+
             if (requiresIngest)
             {
                 if (!wasStored)

@@ -489,7 +489,8 @@ public class FileChannelWorkerTests
         // Assert
         result.Should().Be(IngestResultStatus.Success);
         context.Adjunct.Size.Should().Be(1024L);
-        context.Adjunct.Optimised.Should().BeTrue();
+        context.Adjunct.Optimised.Should().BeFalse("uploaded content is held by the DLCS, so counts towards storage");
+        context.StoredSizeDelta.Should().Be(1024L);
         context.Adjunct.Origin.Should().BeNull("the upload location isn't saved as the 'origin'");
     }
 
@@ -514,7 +515,31 @@ public class FileChannelWorkerTests
         // Assert
         result.Should().Be(IngestResultStatus.Success);
         context.Adjunct.Size.Should().Be(256L);
+        context.StoredSizeDelta.Should().Be(256L, "uploaded content counts towards storage");
         context.Adjunct.Origin.Should().BeNull("the upload location isn't saved as the 'origin'");
+    }
+
+    [Theory]
+    [InlineData(false, 500L, 1024L - 500L)]
+    [InlineData(true, 500L, 1024L)]
+    public async Task IngestAdjunct_UploadedContent_StoredSizeDelta_AccountsForPreviousContent(bool previouslyOptimised,
+        long previousSize, long expectedDelta)
+    {
+        // Arrange - previous content counted unless it was at a (customer's) optimised origin
+        var context = GetAdjunctIngestionContext(existingSize: previousSize, existingOptimised: previouslyOptimised);
+        context.Adjunct.UploadedContent =
+            "https://origin-bucket.s3.eu-west-1.amazonaws.com/1/2/something/adjuncts/someAdjunct";
+        var cos = new CustomerOriginStrategy { Strategy = OriginStrategyType.S3Ambient, Optimised = true };
+        A.CallTo(() => bucketReader.GetObjectHeaders(A<ObjectInBucket>._, false, A<CancellationToken>._))
+            .Returns(new ObjectInBucketHeaders { ContentLength = 1024L });
+
+        // Act
+        var result = await sut.Ingest(context, cos);
+
+        // Assert
+        result.Should().Be(IngestResultStatus.Success);
+        context.StoredSizeDelta.Should().Be(expectedDelta);
+        context.Adjunct.Optimised.Should().BeFalse();
     }
 
     [Fact]

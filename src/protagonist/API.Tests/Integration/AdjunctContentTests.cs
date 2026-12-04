@@ -260,6 +260,29 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         await ShouldHaveStorage(assetId, 1, 0, "the failed attempt already counted the adjunct");
     }
 
+    [Fact]
+    public async Task PostContent_Returns507_WhenStoragePolicyWouldBeExceeded()
+    {
+        // Arrange - 'small' policy allows 100 bytes, and 90 are used
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await AddCustomerStorage(assetId, storagePolicy: "small", sizeOfStored: 90);
+        await dbContext.Images.AddTestAsset(assetId).WithTestAdjunct(adjunctId, withoutContentSource: true, size: 0);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await PostContent(assetId, adjunctId, new byte[20]);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.InsufficientStorage);
+        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
+        error.Detail.Should().Contain("storage policy size limit would be exceeded");
+
+        (await GetDbAdjunct(assetId, adjunctId)).UploadedContent.Should().BeNull();
+        await ShouldNotBeUploaded(assetId, adjunctId);
+        await ShouldHaveStorage(assetId, 0, 0);
+    }
+
     public static TheoryData<string, byte[]> InvalidAnnotationsContent => new()
     {
         { "jpeg", [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46] },
@@ -435,6 +458,49 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
             A<CancellationToken>._)).MustNotHaveHappened();
     }
 
+    [Theory]
+    [InlineData(DLCS.Model.Assets.IIIFLinkType.SeeAlso, true)]
+    [InlineData(DLCS.Model.Assets.IIIFLinkType.Annotations, false)]
+    public async Task PutAdjunct_ReingestsUploadedContent_OnlyWhenChangedToAnnotations(
+        DLCS.Model.Assets.IIIFLinkType from,
+        bool expectIngest)
+    {
+        // Arrange - uploaded content is only checked to be valid JSON when ingested as 'annotations'
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: from.ToString());
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await AddCustomerStorage(assetId, numberOfAdjuncts: 1);
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "application/json", iiifLinkType: from,
+                uploadedContent: UploadedAt(assetId, adjunctId), size: 1000, optimised: true);
+        await dbContext.SaveChangesAsync();
+        SetupSuccessfulIngestQueueing(assetId);
+
+        const string json = """
+                            {
+                              "@type": "AnnotationPage",
+                              "iiifLink": "annotations",
+                              "mediaType": "application/json"
+                            }
+                            """;
+
+        // Act
+        var response = await PutAdjunct(assetId, adjunctId, json);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
+        dbAdjunct.IIIFLink.Should().Be(DLCS.Model.Assets.IIIFLinkType.Annotations);
+        dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId), "uploaded content is kept");
+        (dbAdjunct.Ingesting == true).Should().Be(expectIngest);
+        await ShouldHaveStorage(assetId, 1, 0, "already counted, so storage unchanged");
+
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Any(adj => adj.AssetId == assetId)),
+                A<CancellationToken>._))
+            .MustHaveHappened(expectIngest ? 1 : 0, Times.Exactly);
+    }
+
     [Fact]
     public async Task PutAdjunct_IgnoresSuppliedUploadedContent()
     {
@@ -579,10 +645,12 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     private Task<DLCS.Model.Assets.Adjunct> GetDbAdjunct(AssetId assetId, string adjunctId)
         => dbContext.Adjuncts.AsNoTracking().SingleAsync(a => a.AssetId == assetId && a.Id == adjunctId);
 
-    private async Task AddCustomerStorage(AssetId assetId, int numberOfAdjuncts = 0, long sizeOfAdjuncts = 0)
+    private async Task AddCustomerStorage(AssetId assetId, int numberOfAdjuncts = 0, long sizeOfAdjuncts = 0,
+        string storagePolicy = "default", long sizeOfStored = 0)
     {
         await dbContext.CustomerStorages.AddTestCustomerStorage(customer: assetId.Customer,
-            numberOfAdjuncts: numberOfAdjuncts, sizeOfAdjuncts: sizeOfAdjuncts);
+            numberOfAdjuncts: numberOfAdjuncts, sizeOfAdjuncts: sizeOfAdjuncts, storagePolicy: storagePolicy,
+            sizeOfStored: sizeOfStored);
         await dbContext.CustomerStorages.AddTestCustomerStorage(customer: assetId.Customer, space: assetId.Space,
             numberOfAdjuncts: numberOfAdjuncts, sizeOfAdjuncts: sizeOfAdjuncts);
     }
