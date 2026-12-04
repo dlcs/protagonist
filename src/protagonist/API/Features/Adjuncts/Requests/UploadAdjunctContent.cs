@@ -111,13 +111,33 @@ public class UploadAdjunctContentHandler(
 
         if (!await adjunctUpsertService.SendNotifications([processed], cancellationToken))
         {
+            // The adjunct was saved as ingesting, so would be stuck: uploading again would be rejected as mid-ingest,
+            // and a PUT without a content source keeps uploaded content without re-ingesting it. Clear it so the
+            // content can be POSTed again
+            const string notQueuedError = "Content was stored but failed submission for ingestion";
+            await MarkAsNotIngesting(processed.Processed, notQueuedError);
             return ModifyEntityResult<Adjunct>.Failure(
-                $"Content for {dbAdjunct.Identifier()} was stored but failed submission for ingestion. Update the adjunct to resubmit it",
+                $"{notQueuedError} for {dbAdjunct.Identifier()}. POST the content again to resubmit it",
                 WriteResult.Error);
         }
 
         return ModifyEntityResult<Adjunct>.Success(processed.Processed,
             hadContent ? WriteResult.Updated : WriteResult.Created);
+    }
+
+    private async Task MarkAsNotIngesting(Adjunct adjunct, string error)
+    {
+        try
+        {
+            adjunct.Ingesting = false;
+            adjunct.Error = error;
+            await dbContext.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error clearing ingesting for {AdjunctIdentifier} after failing to queue ingest",
+                adjunct.Identifier());
+        }
     }
 
     /// <summary>

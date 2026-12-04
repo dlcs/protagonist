@@ -114,7 +114,7 @@ public static class AdjunctConverter
             Asset = $"{urlRoots.BaseUrl}/customers/{adjunct.AssetId.Customer}/spaces/{adjunct.AssetId.Space}/images/{adjunct.AssetId.Asset}",
             ExternalId = adjunct.ExternalId?.ToString(),
             Origin = adjunct.Origin,
-            UploadedContent = adjunct.UploadedContent,
+            UploadedContent = adjunct.HasUploadedContent() ? true : null,
             PublicId = GetPublicId(adjunct, urlRoots),
             Created = adjunct.Created,
             Finished = adjunct.Finished,

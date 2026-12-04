@@ -85,7 +85,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         adjunct.Ingesting.Should().BeTrue();
         adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}");
         adjunct.Content.Should().EndWith($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content");
-        adjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId), "GET shows content was uploaded");
+        adjunct.UploadedContent.Should().BeTrue("GET shows content was uploaded");
 
         await ShouldBeUploaded(assetId, adjunctId, content, "text/plain");
 
@@ -244,6 +244,20 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
         var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
         error.Detail.Should().Contain("failed submission for ingestion");
+
+        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
+        dbAdjunct.Ingesting.Should().BeFalse("otherwise it would be stuck, as uploading again would give a 409");
+        dbAdjunct.Error.Should().Contain("failed submission for ingestion");
+        dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
+
+        // Uploading again resubmits it
+        SetupSuccessfulIngestQueueing(assetId);
+        var retry = await PostContent(assetId, adjunctId, Encoding.UTF8.GetBytes("content"));
+        retry.StatusCode.Should().Be(HttpStatusCode.OK);
+        var retried = await GetDbAdjunct(assetId, adjunctId);
+        retried.Ingesting.Should().BeTrue();
+        retried.Error.Should().BeEmpty();
+        await ShouldHaveStorage(assetId, 1, 0, "the failed attempt already counted the adjunct");
     }
 
     public static TheoryData<string, byte[]> InvalidAnnotationsContent => new()
@@ -407,8 +421,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
         adjunct.Label!["en"].Should().ContainSingle("new label");
         adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}", "uploaded content is still served");
-        adjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId),
-            "not required to be supplied when updating metadata");
+        adjunct.UploadedContent.Should().BeTrue("not required to be supplied when updating metadata");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
         dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
@@ -439,7 +452,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
                               "@type": "Text",
                               "iiifLink": "seeAlso",
                               "mediaType": "text/plain",
-                              "uploadedContent": "https://example.org/somewhere-else"
+                              "uploadedContent": false
                             }
                             """;
 
@@ -449,7 +462,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
-        adjunct.UploadedContent.Should().Be(UploadedAt(assetId, adjunctId));
+        adjunct.UploadedContent.Should().BeTrue();
         (await GetDbAdjunct(assetId, adjunctId)).UploadedContent.Should().Be(UploadedAt(assetId, adjunctId));
     }
 

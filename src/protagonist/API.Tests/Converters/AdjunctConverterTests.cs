@@ -360,6 +360,7 @@ public class AdjunctConverterTests
 
         // Assert
         hydra.Origin.Should().Be("https://example.com/origin");
+        hydra.UploadedContent.Should().BeNull("omitted unless content was uploaded");
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
         hydra.Content.Should()
@@ -415,6 +416,7 @@ public class AdjunctConverterTests
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
         hydra.Content.Should().NotBeNull();
+        hydra.UploadedContent.Should().BeTrue("only a flag is output, the location is internal");
     }
 
     [Fact]
