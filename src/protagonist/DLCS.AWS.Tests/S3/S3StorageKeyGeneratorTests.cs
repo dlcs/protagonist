@@ -357,6 +357,21 @@ public class S3StorageKeyGeneratorTests
     }
     
     [Fact]
+    public void GetAdjunctAtOriginLocation_Correct()
+    {
+        // Arrange
+        var assetId = new AssetId(10, 20, "foo-bar");
+
+        // Act
+        var result = sut.GetAdjunctAtOriginLocation(assetId, "my-adjunct");
+
+        // Assert
+        result.Bucket.Should().Be("test-origin");
+        result.Key.Should().Be("10/20/foo-bar/adjuncts/my-adjunct");
+        result.Key.Should().StartWith(sut.GetOriginRoot(assetId).Key, "removed when the asset's origin root is deleted");
+    }
+
+    [Fact]
     public void GetTranscodeDestinationRoot_Correct()
     {
         // Arrange

@@ -71,8 +71,10 @@ public class FileChannelWorker(
         {
             if (customerOriginStrategy.Optimised)
             {
-                // The adjunct bytes remain in the (optimised) origin - Protagonist isn't storing them, so they
-                // don't count towards the customer's stored-adjunct size. We still record the adjunct's size.
+                // The adjunct bytes remain in the (optimised) origin - Protagonist isn't copying them. A customer's own
+                // optimised origin doesn't count towards their stored-adjunct size, but uploaded content is held in
+                // the DLCS origin bucket so does (the API checked it against the storage policy on upload). We
+                // record the adjunct's size either way.
                 long? contentSize;
                 if (isAnnotation)
                 {
@@ -89,7 +91,7 @@ public class FileChannelWorker(
                     contentSize = await GetOptimisedAdjunctSize(ingestionContext, cancellationToken);
                 }
 
-                RecordAdjunctSizeChange(ingestionContext, contentSize, isOptimised: true);
+                RecordAdjunctSizeChange(ingestionContext, contentSize, isOptimised: !adjunct.HasUploadedContent());
                 return IngestResultStatus.Success;
             }
 
@@ -134,8 +136,9 @@ public class FileChannelWorker(
     /// the customer's stored-adjunct size totals (<see cref="AdjunctIngestionContext.StoredSizeDelta"/>).
     /// </summary>
     /// <remarks>
-    /// The delta is <c>newContribution - prevContribution</c>. Optimised adjuncts keep their bytes in the origin so
-    /// contribute 0 regardless of size; this correctly decrements when a hosted adjunct moves to an optimised origin,
+    /// The delta is <c>newContribution - prevContribution</c>. Optimised adjuncts keep their bytes in the customer's
+    /// origin so contribute 0 regardless of size (<see cref="Adjunct.Optimised"/> records this, so uploaded content -
+    /// held by the DLCS - isn't flagged as optimised even though it's served from where it was uploaded); this correctly decrements when a hosted adjunct moves to an optimised origin,
     /// and increments in the reverse direction. Must be called with the adjunct's <em>pre-ingest</em> DB values still
     /// in place (i.e. before this method overwrites them).
     /// </remarks>
@@ -169,7 +172,7 @@ public class FileChannelWorker(
         var adjunct = ingestionContext.Adjunct;
 
         await using var originResponse =
-            await originFetcher.LoadFromOrigin(adjunct, customerOriginStrategy, cancellationToken);
+            await originFetcher.LoadFromOrigin(GetOriginItem(adjunct), customerOriginStrategy, cancellationToken);
 
         if (originResponse.IsEmpty || originResponse.Stream.IsNull())
         {
@@ -203,12 +206,13 @@ public class FileChannelWorker(
     {
         var adjunct = ingestionContext.Adjunct;
 
-        var origin = RegionalisedObjectInBucket.Parse(adjunct.Origin ?? string.Empty);
+        var ingestOrigin = adjunct.GetIngestOrigin();
+        var origin = RegionalisedObjectInBucket.Parse(ingestOrigin ?? string.Empty);
         if (origin == null)
         {
             logger.LogWarning(
                 "Unable to parse origin '{Origin}' for optimised adjunct {AdjunctId}, Asset {AssetId}; size not recorded",
-                adjunct.Origin, adjunct.Id, ingestionContext.AssetId);
+                ingestOrigin, adjunct.Id, ingestionContext.AssetId);
             return null;
         }
 
@@ -235,6 +239,20 @@ public class FileChannelWorker(
             logger.LogTrace(ex, "Failed to parse JSON from stream");
             return AnnotationInvalidJsonError;
         }
+    }
+
+    /// <summary>
+    /// Get the item to load from origin. Uploaded content has no 'origin', so this uses its 'UploadedContent' location,
+    /// without changing the adjunct (which would be saved).
+    /// </summary>
+    private static IOriginItem GetOriginItem(Adjunct adjunct)
+        => adjunct.HasUploadedContent() ? new AdjunctOriginItem(adjunct, adjunct.GetIngestOrigin()) : adjunct;
+
+    private sealed record AdjunctOriginItem(Adjunct Adjunct, string? Origin) : IOriginItem
+    {
+        public string ItemId => Adjunct.ItemId;
+
+        public string Identifier() => Adjunct.Identifier();
     }
 
     private const string AnnotationInvalidJsonError = "Annotation content is not valid JSON";

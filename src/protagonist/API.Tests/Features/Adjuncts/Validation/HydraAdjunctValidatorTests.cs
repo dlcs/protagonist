@@ -233,4 +233,20 @@ public class HydraAdjunctValidatorTests
         result.ShouldHaveValidationErrorFor(r => r.Type)
             .WithErrorMessage("When 'iiifLink' is 'annotations', the '@type' must be 'AnnotationPage'");
     }
+    
+    [Theory]
+    [InlineData("content")]
+    [InlineData("Content")]
+    public void ModelId_ReservedId(string modelId)
+    {
+        var adjunct = new Adjunct("https://localhost", 1, 1, "assetId", modelId)
+        {
+            MediaType = "mediaType",
+            IIIFLink = "seeAlso",
+            Type = "Image",
+        };
+        var result = sut.TestValidate(adjunct);
+        result.ShouldHaveValidationErrorFor(a => a.ModelId)
+            .WithErrorMessage($"Adjunct id '{modelId}' is reserved. Reserved ids are: 'content'");
+    }
 }

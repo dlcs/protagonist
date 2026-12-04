@@ -99,6 +99,9 @@ namespace DLCS.Repository.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("UploadedContent")
+                        .HasColumnType("text");
+
                     b.HasKey("Id", "AssetId");
 
                     b.HasIndex("AssetId");

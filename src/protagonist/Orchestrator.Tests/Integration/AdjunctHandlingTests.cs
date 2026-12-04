@@ -235,6 +235,28 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
     }
     
     [Fact]
+    public async Task Get_UploadedContent_ReturnsFileFromOriginBucket()
+    {
+        // Arrange
+        var id = AssetIdGenerator.GetAssetId();
+        var adjunctId = nameof(Get_UploadedContent_ReturnsFileFromOriginBucket);
+        var s3Key = $"{id}/adjuncts/{adjunctId}";
+        await dbContext.Images.AddTestAsset(id).WithTestAdjunct(adjunctId,
+            uploadedContent: $"http://{LocalStackFixture.OriginBucketName}.s3.amazonaws.com/{s3Key}");
+        await dbContext.SaveChangesAsync();
+
+        // Uploaded content is served from where it was uploaded, as for an optimised origin
+        var expectedPathRegex = GetExpectedPathRegex(s3Key);
+
+        // Act
+        var response = await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}");
+        var proxyResponse = await response.Content.ReadFromJsonAsync<ProxyResponse>();
+
+        // Assert
+        proxyResponse.Uri.ToString().Should().MatchRegex(expectedPathRegex);
+    }
+
+    [Fact]
     public async Task Get_AnnotationAdjunct_RewritesTopLevelId()
     {
         // Arrange

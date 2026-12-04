@@ -26,6 +26,7 @@ public class AdjunctDeletedHandlerTests
     private readonly DlcsContext dbContext;
     private readonly IAdjunctBucketOperations adjunctBucketOperations;
     private readonly IBucketWriter bucketWriter;
+    private readonly S3StorageKeyGenerator storageKeyGenerator;
     private readonly JsonSerializerOptions settings = new(JsonSerializerDefaults.Web)
     {
         ReferenceHandler = ReferenceHandler.IgnoreCycles
@@ -49,7 +50,7 @@ public class AdjunctDeletedHandlerTests
         };
         
         bucketWriter = A.Fake<IBucketWriter>();
-        var storageKeyGenerator = new S3StorageKeyGenerator(Options.Create(handlerSettings.AWS));
+        storageKeyGenerator = new S3StorageKeyGenerator(Options.Create(handlerSettings.AWS));
         
         adjunctBucketOperations = new AdjunctBucketOperations(new NullLogger<AdjunctBucketOperations>(), storageKeyGenerator, bucketWriter);
     }
@@ -171,4 +172,133 @@ public class AdjunctDeletedHandlerTests
         response.Should().BeTrue();
         A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustNotHaveHappened();
     }
+
+    [Fact]
+    public async Task Handle_DeletesStoredAndUploadedContent_IfUploadedContent()
+    {
+        // Arrange
+        var assetId = new AssetId(1, 1, "someAsset");
+        var cleanupRequest = new DeliverableDeletedNotification<Adjunct>
+        {
+            Deliverable = new Adjunct
+            {
+                Id = "someId",
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "a-type",
+                AssetId = assetId,
+                UploadedContent = UploadedAt(assetId, "someId"),
+                Optimised = true,
+            }
+        };
+
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(JsonSerializer.Serialize(cleanupRequest, settings))!.AsObject()
+        };
+
+        // Act
+        var response = await GetSut().HandleMessage(queueMessage);
+
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Length == 1 && o[0].Bucket == LocalStackFixture.OriginBucketName &&
+                o[0].Key == "1/1/someAsset/adjuncts/someId")))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Length == 1 && o[0].Bucket == LocalStackFixture.StorageBucketName)))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Handle_DoesNotDeleteFromOriginBucket_IfNoUploadedContent()
+    {
+        // Arrange
+        var cleanupRequest = new DeliverableDeletedNotification<Adjunct>
+        {
+            Deliverable = new Adjunct
+            {
+                Id = "someId",
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "a-type",
+                AssetId = new AssetId(1, 1, "someAsset"),
+                Origin = "https://some.origin",
+            }
+        };
+
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(JsonSerializer.Serialize(cleanupRequest, settings))!.AsObject()
+        };
+
+        // Act
+        var response = await GetSut().HandleMessage(queueMessage);
+
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Any(i => i.Bucket == LocalStackFixture.OriginBucketName))))
+            .MustNotHaveHappened();
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Handle_OnlyDeletesFromConfiguredBuckets(bool storageBucketConfigured, bool originBucketConfigured)
+    {
+        // Arrange
+        var awsSettings = new AWSSettings
+        {
+            S3 = new S3Settings
+            {
+                StorageBucket = storageBucketConfigured ? LocalStackFixture.StorageBucketName : null,
+                OriginBucket = originBucketConfigured ? LocalStackFixture.OriginBucketName : null,
+            }
+        };
+        var localSettings = new CleanupHandlerSettings { AWS = awsSettings };
+        var localKeyGenerator = new S3StorageKeyGenerator(Options.Create(awsSettings));
+        var sut = new AdjunctDeletedHandler(
+            new AdjunctBucketOperations(new NullLogger<AdjunctBucketOperations>(), localKeyGenerator, bucketWriter),
+            dbContext, Options.Create(localSettings), new NullLogger<AdjunctDeletedHandler>());
+
+        var assetId = new AssetId(1, 1, "someAsset");
+        var cleanupRequest = new DeliverableDeletedNotification<Adjunct>
+        {
+            Deliverable = new Adjunct
+            {
+                Id = "someId",
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "a-type",
+                AssetId = assetId,
+                // Uploaded content, so both the storage and origin bucket are candidates for deletion
+                UploadedContent = UploadedAt(assetId, "someId"),
+            }
+        };
+
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(JsonSerializer.Serialize(cleanupRequest, settings))!.AsObject()
+        };
+
+        // Act
+        var response = await sut.HandleMessage(queueMessage);
+
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Length == 1 && o[0].Bucket == LocalStackFixture.StorageBucketName)))
+            .MustHaveHappened(storageBucketConfigured ? 1 : 0, Times.Exactly);
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Length == 1 && o[0].Bucket == LocalStackFixture.OriginBucketName)))
+            .MustHaveHappened(originBucketConfigured ? 1 : 0, Times.Exactly);
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Any(i => string.IsNullOrEmpty(i.Bucket)))))
+            .MustNotHaveHappened();
+    }
+
+    private static string UploadedAt(AssetId assetId, string adjunctId)
+        => $"https://{LocalStackFixture.OriginBucketName}.s3.eu-west-1.amazonaws.com/{assetId}/adjuncts/{adjunctId}";
 }

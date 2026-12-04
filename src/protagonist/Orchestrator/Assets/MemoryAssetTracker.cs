@@ -99,6 +99,12 @@ public class MemoryAssetTracker(
 
             if (orchestrationAdjunct != null)
             {
+                if (orchestrationAdjunct.Origin == null)
+                {
+                    // No content yet (or external) - cache briefly, so content uploaded later is served promptly
+                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(cacheSettings.GetTtl(CacheDuration.Short));
+                }
+
                 return orchestrationAdjunct;
             }
 
@@ -166,8 +172,14 @@ public class MemoryAssetTracker(
 
     private async Task<OrchestrationAdjunct> ConvertAdjunctToTrackedAdjunct(AssetId assetId, Adjunct adjunct)
     {
-        var origin = adjunct.Origin.ThrowIfNullOrEmpty(nameof(adjunct.Origin));
-        var cos = await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin);
+        // Uploaded content has no 'origin', it is served from where it was uploaded in the DLCS origin bucket (as for
+        // assets uploaded to DLCS). Adjuncts without content (or external ones) have no origin at all
+        var origin = adjunct.GetIngestOrigin();
+        if (string.IsNullOrEmpty(origin)) origin = null;
+        var optimisedOrigin = adjunct.HasUploadedContent() ||
+                              (origin != null &&
+                               (await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin))
+                               .Optimised);
         var orchestrationAdjunct = new OrchestrationAdjunct
         {
             Id = adjunct.Id,
@@ -175,7 +187,7 @@ public class MemoryAssetTracker(
             Origin = origin,
             IIIFLink = adjunct.IIIFLink,
             MediaType = new StringValues(adjunct.MediaType),
-            OptimisedOrigin = cos.Optimised,
+            OptimisedOrigin = optimisedOrigin,
             Roles = adjunct.GetDeliverableRoles(),
             Metadata = GetMetadataIfRequired(adjunct.Asset!),
         };
