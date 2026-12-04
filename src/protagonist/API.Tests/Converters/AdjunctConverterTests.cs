@@ -401,12 +401,10 @@ public class AdjunctConverterTests
         {
             Id = AdjunctId,
             AssetId = new AssetId(Customer, Space, AssetId),
-            Type = "AnnotationPage",
-            MediaType = "application/json",
+            Type = "Text",
+            MediaType = "text/plain",
             IIIFLink = IIIFLinkType.SeeAlso,
-            Origin = null,
-            ExternalId = null,
-            HasUploadedContent = true,
+            UploadedContent = "https://origin.s3.eu-west-1.amazonaws.com/1/2/asset/adjuncts/adjunct",
         };
 
         // Act

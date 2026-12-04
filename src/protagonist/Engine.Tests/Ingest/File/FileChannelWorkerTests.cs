@@ -470,6 +470,54 @@ public class FileChannelWorkerTests
     // Annotation adjuncts - Optimised path (validate via OriginFetcher, no S3 copy)
 
     [Fact]
+    public async Task IngestAdjunct_UploadedContent_RecordsSizeFromUploadLocation_WithoutSettingOrigin()
+    {
+        // Arrange - uploaded content has no 'origin', it is read from its 'UploadedContent' location
+        var context = GetAdjunctIngestionContext();
+        context.Adjunct.UploadedContent = "https://origin-bucket.s3.eu-west-1.amazonaws.com/1/2/something/adjuncts/someAdjunct";
+        var uploadLocation = new RegionalisedObjectInBucket("origin-bucket", "1/2/something/adjuncts/someAdjunct",
+            "eu-west-1");
+        var cos = new CustomerOriginStrategy { Strategy = OriginStrategyType.S3Ambient, Optimised = true };
+        A.CallTo(() => bucketReader.GetObjectHeaders(
+                A<ObjectInBucket>.That.Matches(o => o.Bucket == "origin-bucket" && o.Key == uploadLocation.Key),
+                false, A<CancellationToken>._))
+            .Returns(new ObjectInBucketHeaders { ContentLength = 1024L });
+
+        // Act
+        var result = await sut.Ingest(context, cos);
+
+        // Assert
+        result.Should().Be(IngestResultStatus.Success);
+        context.Adjunct.Size.Should().Be(1024L);
+        context.Adjunct.Optimised.Should().BeTrue();
+        context.Adjunct.Origin.Should().BeNull("the upload location isn't saved as the 'origin'");
+    }
+
+    [Fact]
+    public async Task IngestAdjunct_Annotation_UploadedContent_ValidatesContentAtUploadLocation()
+    {
+        // Arrange
+        var context = GetAnnotationAdjunctIngestionContext();
+        context.Adjunct.Origin = null;
+        context.Adjunct.UploadedContent = "https://origin-bucket.s3.eu-west-1.amazonaws.com/1/2/something/adjuncts/someAdjunct";
+        var uploadLocation = new RegionalisedObjectInBucket("origin-bucket", "1/2/something/adjuncts/someAdjunct",
+            "eu-west-1");
+        var cos = new CustomerOriginStrategy { Strategy = OriginStrategyType.S3Ambient, Optimised = true };
+        A.CallTo(() => originStrategy.LoadFromOrigin(
+                A<IOriginItem>.That.Matches(i => i.Origin == uploadLocation.GetHttpUri().ToString()), cos,
+                A<CancellationToken>._))
+            .Returns(MakeOriginResponse("""{"type":"AnnotationPage"}""", contentLength: 256L));
+
+        // Act
+        var result = await sut.Ingest(context, cos);
+
+        // Assert
+        result.Should().Be(IngestResultStatus.Success);
+        context.Adjunct.Size.Should().Be(256L);
+        context.Adjunct.Origin.Should().BeNull("the upload location isn't saved as the 'origin'");
+    }
+
+    [Fact]
     public async Task IngestAdjunct_Annotation_Optimised_ValidJson_ReturnsSuccess()
     {
         // Arrange

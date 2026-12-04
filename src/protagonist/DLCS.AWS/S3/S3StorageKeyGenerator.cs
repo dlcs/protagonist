@@ -131,6 +131,12 @@ public class S3StorageKeyGenerator(IOptions<AWSSettings> awsOptions) : IStorageK
         return new RegionalisedObjectInBucket(s3Options.OriginBucket, fullPath, awsSettings.Region);
     }
 
+    public RegionalisedObjectInBucket GetAdjunctAtOriginLocation(AssetId assetId, string adjunctId)
+    {
+        var key = $"{GetStorageKey(assetId)}/adjuncts/{adjunctId}";
+        return new RegionalisedObjectInBucket(s3Options.OriginBucket, key, awsSettings.Region);
+    }
+
     public void EnsureRegionSet(RegionalisedObjectInBucket objectInBucket)
     {
         if (objectInBucket.Region.HasText()) return;

@@ -59,9 +59,6 @@ namespace DLCS.Repository.Migrations
                     b.Property<DateTime?>("Finished")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<bool>("HasUploadedContent")
-                        .HasColumnType("boolean");
-
                     b.Property<string>("IIIFLink")
                         .IsRequired()
                         .HasColumnType("text");
@@ -100,6 +97,9 @@ namespace DLCS.Repository.Migrations
 
                     b.Property<string>("Type")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UploadedContent")
                         .HasColumnType("text");
 
                     b.HasKey("Id", "AssetId");

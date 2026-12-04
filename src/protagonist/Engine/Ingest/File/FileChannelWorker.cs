@@ -169,7 +169,7 @@ public class FileChannelWorker(
         var adjunct = ingestionContext.Adjunct;
 
         await using var originResponse =
-            await originFetcher.LoadFromOrigin(adjunct, customerOriginStrategy, cancellationToken);
+            await originFetcher.LoadFromOrigin(GetOriginItem(adjunct), customerOriginStrategy, cancellationToken);
 
         if (originResponse.IsEmpty || originResponse.Stream.IsNull())
         {
@@ -203,12 +203,13 @@ public class FileChannelWorker(
     {
         var adjunct = ingestionContext.Adjunct;
 
-        var origin = RegionalisedObjectInBucket.Parse(adjunct.Origin ?? string.Empty);
+        var ingestOrigin = adjunct.GetIngestOrigin();
+        var origin = RegionalisedObjectInBucket.Parse(ingestOrigin ?? string.Empty);
         if (origin == null)
         {
             logger.LogWarning(
                 "Unable to parse origin '{Origin}' for optimised adjunct {AdjunctId}, Asset {AssetId}; size not recorded",
-                adjunct.Origin, adjunct.Id, ingestionContext.AssetId);
+                ingestOrigin, adjunct.Id, ingestionContext.AssetId);
             return null;
         }
 
@@ -235,6 +236,20 @@ public class FileChannelWorker(
             logger.LogTrace(ex, "Failed to parse JSON from stream");
             return AnnotationInvalidJsonError;
         }
+    }
+
+    /// <summary>
+    /// Get the item to load from origin. Uploaded content has no 'origin', so this uses its 'UploadedContent' location,
+    /// without changing the adjunct (which would be saved).
+    /// </summary>
+    private static IOriginItem GetOriginItem(Adjunct adjunct)
+        => adjunct.HasUploadedContent() ? new AdjunctOriginItem(adjunct, adjunct.GetIngestOrigin()) : adjunct;
+
+    private sealed record AdjunctOriginItem(Adjunct Adjunct, string? Origin) : IOriginItem
+    {
+        public string ItemId => Adjunct.ItemId;
+
+        public string Identifier() => Adjunct.Identifier();
     }
 
     private const string AnnotationInvalidJsonError = "Annotation content is not valid JSON";

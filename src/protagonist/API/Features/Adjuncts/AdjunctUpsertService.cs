@@ -35,7 +35,8 @@ public class AdjunctUpsertService(
         CancellationToken cancellationToken)
     {
         logger.LogDebug("Processing adjunct {AdjunctIdentifier}", adjunct.Identifier());
-        var isHosted = adjunct.IsHosted();
+        // Content from an 'origin', or uploaded content, is ingested by Engine
+        var requiresIngest = adjunct.IsHosted() || adjunct.HasUploadedContent();
         Adjunct? existingAdjunct = null;
 
         if (dbAdjunct != null)
@@ -43,21 +44,21 @@ public class AdjunctUpsertService(
             existingAdjunct = dbAdjunct.Clone();
             var wasStored = dbAdjunct.IsStoredByDlcs();
 
-            // Content uploaded via '/content' is retained unless replaced by a new 'origin' or 'externalId', so that
-            // metadata-only updates don't lose it
-            var keepUploadedContent = dbAdjunct.HasUploadedContent && !adjunct.HasOriginOrExternalId();
+            // Uploaded content is retained unless replaced by an 'origin', 'externalId' or newly uploaded content, so
+            // that updating other fields doesn't lose it
+            var keepUploadedContent = dbAdjunct.HasUploadedContent() && !adjunct.HasContent();
 
-            if (isHosted)
+            if (requiresIngest)
             {
                 if (!wasStored)
                 {
-                    // Was external or without content, now hosted — reset size so Engine calculates from scratch
+                    // Was external or without content, now stored — reset size so Engine calculates from scratch
                     dbAdjunct.Size = null;
-                    await storageRepository.IncrementAdjunctCount(adjunct.AssetId, cancellationToken);
+                    await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
                 }
 
-                // Otherwise was already stored (ingested or uploaded), so already counted. Size is retained as Engine
-                // calculates the stored size delta from it
+                // Otherwise already stored, so already counted. Size is retained as Engine calculates the stored size
+                // change from it
             }
             else if (!keepUploadedContent)
             {
@@ -77,7 +78,14 @@ public class AdjunctUpsertService(
                 dbAdjunct.Optimised = false;
             }
 
-            dbAdjunct.HasUploadedContent = keepUploadedContent;
+            if (!keepUploadedContent)
+            {
+                // Ingest state relates to the content, so is only updated when the content is
+                dbAdjunct.Error = adjunct.Error;
+                dbAdjunct.Ingesting = adjunct.Ingesting;
+            }
+
+            dbAdjunct.UploadedContent = keepUploadedContent ? dbAdjunct.UploadedContent : adjunct.UploadedContent;
 
             dbAdjunct.MediaType = adjunct.MediaType;
             dbAdjunct.IIIFLink = adjunct.IIIFLink;
@@ -86,22 +94,20 @@ public class AdjunctUpsertService(
             dbAdjunct.Language = adjunct.Language;
             dbAdjunct.ExternalId = adjunct.ExternalId;
             dbAdjunct.Origin = adjunct.Origin;
-            dbAdjunct.Error = adjunct.Error;
             dbAdjunct.Type = adjunct.Type;
             dbAdjunct.Provides = adjunct.Provides;
             dbAdjunct.Motivation = adjunct.Motivation;
-            dbAdjunct.Ingesting = adjunct.Ingesting;
         }
         else
         {
             dbAdjunct = adjunct;
             dbAdjunct.Created = DateTime.UtcNow;
 
-            if (isHosted)
+            if (requiresIngest)
             {
                 // Engine will set the real size; disregard any submitted value
                 dbAdjunct.Size = null;
-                await storageRepository.IncrementAdjunctCount(adjunct.AssetId, cancellationToken);
+                await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
             }
             else if (!adjunct.HasOriginOrExternalId())
             {
@@ -112,14 +118,14 @@ public class AdjunctUpsertService(
             await dbContext.Adjuncts.AddAsync(dbAdjunct, cancellationToken);
         }
 
-        if (!isHosted && adjunct.HasOriginOrExternalId())
+        if (!requiresIngest && adjunct.HasOriginOrExternalId())
         {
             // External adjunct — no Engine involvement, so finalise now. Additionally, an adjunct without 'origin' or
             // 'externalId' has content to come in a later step, so isn't finished
             dbAdjunct.Finished = DateTime.UtcNow;
         }
 
-        return new AdjunctDocument(dbAdjunct, existingAdjunct);
+        return new AdjunctDocument(dbAdjunct, existingAdjunct, requiresIngest);
     }
 
     /// <summary>
@@ -141,6 +147,14 @@ public class AdjunctUpsertService(
               $"Invalid: {string.Join(", ", removingContent)}";
     }
 
+    private Task IncrementAdjunctCount(int customerId, int space, CancellationToken cancellationToken) =>
+        dbContext.CustomerStorages
+            .Where(cs => cs.Customer == customerId && (cs.Space == null || cs.Space == space))
+            .UpdateFromQueryAsync(cs => new CustomerStorage
+            {
+                NumberOfStoredAdjuncts = cs.NumberOfStoredAdjuncts + 1
+            }, cancellationToken);
+
     /// <summary>
     /// Sends engine ingest and deliverable-modified notifications for a processed set of adjuncts.
     /// </summary>
@@ -148,7 +162,7 @@ public class AdjunctUpsertService(
     public async Task<bool> SendNotifications(ICollection<AdjunctDocument> adjuncts, CancellationToken cancellationToken)
     {
         var toIngest = adjuncts
-            .Where(a => a.IsHosted)
+            .Where(a => a.RequiresIngest)
             .Select(a => a.Processed)
             .ToList();
 
@@ -161,7 +175,7 @@ public class AdjunctUpsertService(
 
         var notifications = adjuncts
             .Select(a => a.IsUpdate
-                ? NotificationRecord<Adjunct>.Update(a.Original, a.Processed, a.IsHosted)
+                ? NotificationRecord<Adjunct>.Update(a.Original, a.Processed, a.RequiresIngest)
                 : NotificationRecord<Adjunct>.Create(a.Processed))
             .ToList();
 
@@ -173,9 +187,12 @@ public class AdjunctUpsertService(
 /// <summary>
 /// Wraps a processed adjunct entity together with its pre-update snapshot and ingest intent.
 /// </summary>
-public class AdjunctDocument(Adjunct adjunct, Adjunct? existingAdjunct)
+public class AdjunctDocument(Adjunct adjunct, Adjunct? existingAdjunct, bool requiresIngest)
 {
-    public bool IsHosted { get; } = adjunct.IsHosted();
+    /// <summary>
+    /// Whether the adjunct is to be ingested by Engine (it has an 'origin', or content was uploaded)
+    /// </summary>
+    public bool RequiresIngest { get; } = requiresIngest;
     
     [MemberNotNullWhen(true, nameof(Original))]
     public bool IsUpdate => Original != null;

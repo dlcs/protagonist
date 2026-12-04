@@ -108,8 +108,7 @@ public class AdjunctsController(
     }
 
     /// <summary>
-    /// Supply binary content for an existing adjunct. The raw request body is stored synchronously, and any 'origin'
-    /// or 'externalId' on the adjunct is cleared. The adjunct's 'mediaType' is unchanged.
+    /// Supply binary content for an existing adjunct.
     /// </summary>
     /// <remarks>
     /// Sample request:

@@ -59,14 +59,6 @@ public class CustomerStorageRepository(
         await dlcsContext.ImageStorages.AdjustAdjunctSize(assetId, -adjunctSize, cancellationToken);
     }
 
-    public Task IncrementAdjunctCount(AssetId assetId, CancellationToken cancellationToken) =>
-        dlcsContext.CustomerStorages
-            .Where(cs => cs.Customer == assetId.Customer && (cs.Space == null || cs.Space == assetId.Space))
-            .UpdateFromQueryAsync(cs => new CustomerStorage
-            {
-                NumberOfStoredAdjuncts = cs.NumberOfStoredAdjuncts + 1
-            }, cancellationToken);
-
     public async Task AdjustAdjunctStoredSize(AssetId assetId, long sizeDelta, CancellationToken cancellationToken)
     {
         if (sizeDelta == 0) return;

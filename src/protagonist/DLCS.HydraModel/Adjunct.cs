@@ -92,6 +92,13 @@ public class Adjunct : DlcsResource
     [JsonProperty(Order = 22, PropertyName = "origin")]
     public string? Origin { get; set; }
 
+    [RdfProperty(Description = "Location of content supplied by POSTing to 'content', rather than from an 'origin' or " +
+                               "'externalId'. Set by the platform; ignored if supplied, and not required when updating " +
+                               "the adjunct.",
+        Range = Names.XmlSchema.String, ReadOnly = true, WriteOnly = false)]
+    [JsonProperty(Order = 22, PropertyName = "uploadedContent")]
+    public string? UploadedContent { get; set; }
+
     [RdfProperty(Description = "The reason why this adjunct exists.",
         Range = Names.XmlSchema.String, ReadOnly = false, WriteOnly = false)]
     [JsonProperty(Order = 23, PropertyName = "motivation")]
@@ -117,9 +124,10 @@ public class Adjunct : DlcsResource
     [JsonProperty(Order = 26, PropertyName = "batch")]
     public string? Batch { get; set; }
 
-    [HydraLink(Description = "Binary content for this adjunct can be POSTed here. Any 'origin' or 'externalId' is " +
-                             "cleared when content is supplied. Not output for adjuncts with an 'externalId', as " +
-                             "their content is not hosted by the platform.",
+    [HydraLink(Description = "Binary content for this adjunct can be POSTed here. The content is stored by the " +
+                             "platform, 'uploadedContent' is set to its location, any 'origin' or 'externalId' is " +
+                             "cleared and the adjunct is queued for ingestion. Not output for adjuncts with an " +
+                             "'externalId', as their content is not hosted by the platform.",
         Range = Names.Hydra.Resource, ReadOnly = true, WriteOnly = false)]
     [JsonProperty(Order = 28, PropertyName = "content")]
     public string? Content { get; set; }
@@ -156,7 +164,7 @@ public class AdjunctClass : Class
             {
                 Id = operationId + "content_upload",
                 Method = "POST",
-                Label = "Supply binary content for this adjunct, stored synchronously. Clears any 'origin' or 'externalId'",
+                Label = "Supply binary content for this adjunct. Sets 'uploadedContent', clears any 'origin' or 'externalId' and queues the adjunct for ingestion",
                 Expects = Names.Owl.Nothing,
                 Returns = "vocab:Adjunct",
                 StatusCodes = new[]
@@ -164,17 +172,22 @@ public class AdjunctClass : Class
                     new Status
                     {
                         StatusCode = 201,
-                        Description = "Content stored, adjunct previously had no content"
+                        Description = "Content stored and queued for ingestion, adjunct previously had no content"
                     },
                     new Status
                     {
                         StatusCode = 200,
-                        Description = "Content stored, replacing existing content"
+                        Description = "Content stored and queued for ingestion, replacing existing content"
+                    },
+                    new Status
+                    {
+                        StatusCode = 400,
+                        Description = "No content supplied, or content for an 'annotations' adjunct is not valid JSON"
                     },
                     new Status
                     {
                         StatusCode = 409,
-                        Description = "Adjunct is currently being ingested from its 'origin'"
+                        Description = "Adjunct is currently being ingested"
                     },
                     new Status
                     {

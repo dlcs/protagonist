@@ -93,11 +93,11 @@ public class Adjunct : IDeliverable
     public bool Optimised { get; set; }
 
     /// <summary>
-    /// Whether this adjunct's bytes were supplied directly via the API ('/content'), rather than ingested from an
-    /// 'origin' or referenced via 'externalId'. Uploaded content is stored by DLCS in the same location as ingested
-    /// content.
+    /// Location of content supplied directly to the API (POSTed to '/content'), rather than ingested from an 'origin'.
+    /// This is in the DLCS origin bucket, and the content is ingested and served from there. 'origin' and 'externalId'
+    /// are empty when this is set.
     /// </summary>
-    public bool HasUploadedContent { get; set; }
+    public string? UploadedContent { get; set; }
 
     /// <summary>
     /// The reason why this adjunct exists.

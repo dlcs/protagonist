@@ -153,29 +153,6 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
     }
     
     [Fact]
-    public async Task Get_UploadedContent_ReturnsAdjunctFromDLCSStorage()
-    {
-        // Arrange - adjunct content uploaded via API has no origin
-        var id = AssetIdGenerator.GetAssetId();
-        const string adjunctId = nameof(Get_UploadedContent_ReturnsAdjunctFromDLCSStorage);
-        await dbContext.Images.AddTestAsset(id, mediaType: "text/plain",
-            origin: $"{stubAddress}/testfile", imageDeliveryChannels: deliveryChannelsForFile)
-            .WithTestAdjunct(adjunctId, hasUploadedContent: true);
-
-        await dbContext.SaveChangesAsync();
-
-        var expectedPath = new Uri($"https://protagonist-storage.s3.eu-west-1.amazonaws.com/{id}/adjuncts/{adjunctId}");
-
-        // Act
-        var response = await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}");
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var proxyResponse = await response.Content.ReadFromJsonAsync<ProxyResponse>();
-        proxyResponse.Uri.Should().Be(expectedPath);
-    }
-
-    [Fact]
     public async Task Get_DoesNotForwardCdnOriginVerifyHeader_ToOrigin()
     {
         // Arrange
@@ -257,6 +234,28 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
         response.Headers.Should().ContainKey("x-asset-id").WhoseValue.Should().ContainSingle(id.ToString());
     }
     
+    [Fact]
+    public async Task Get_UploadedContent_ReturnsFileFromOriginBucket()
+    {
+        // Arrange
+        var id = AssetIdGenerator.GetAssetId();
+        var adjunctId = nameof(Get_UploadedContent_ReturnsFileFromOriginBucket);
+        var s3Key = $"{id}/adjuncts/{adjunctId}";
+        await dbContext.Images.AddTestAsset(id).WithTestAdjunct(adjunctId,
+            uploadedContent: $"http://{LocalStackFixture.OriginBucketName}.s3.amazonaws.com/{s3Key}");
+        await dbContext.SaveChangesAsync();
+
+        // Uploaded content is served from where it was uploaded, as for an optimised origin
+        var expectedPathRegex = GetExpectedPathRegex(s3Key);
+
+        // Act
+        var response = await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}");
+        var proxyResponse = await response.Content.ReadFromJsonAsync<ProxyResponse>();
+
+        // Assert
+        proxyResponse.Uri.ToString().Should().MatchRegex(expectedPathRegex);
+    }
+
     [Fact]
     public async Task Get_AnnotationAdjunct_RewritesTopLevelId()
     {

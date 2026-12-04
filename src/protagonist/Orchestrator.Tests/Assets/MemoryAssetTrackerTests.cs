@@ -673,4 +673,61 @@ public class MemoryAssetTrackerTests
         result.MediaType.ToString().Should().Be("application/json", "as per repo setting");
         result.OptimisedOrigin.Should().Be(true, "as per cos repo setting");
     }
+
+    [Fact]
+    public async Task GetOrchestrationAdjunct_UploadedContent_ServedFromOriginBucket()
+    {
+        // Arrange
+        var assetId = new AssetId(1, 1, nameof(GetOrchestrationAdjunct_UploadedContent_ServedFromOriginBucket));
+        const string adjunctId = "uploaded";
+        A.CallTo(() => adjunctRepository.GetAdjunct(adjunctId, assetId, false)).Returns(
+            new Adjunct
+            {
+                Id = adjunctId,
+                AssetId = assetId,
+                Origin = null,
+                UploadedContent = "https://test-origin.s3.eu-west-1.amazonaws.com/1/1/uploaded/adjuncts/uploaded",
+                MediaType = "text/plain",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "Text",
+                Asset = new Asset()
+            });
+
+        // Act
+        var result = await sut.GetOrchestrationAdjunct(adjunctId, assetId);
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.Origin.Should().Be("https://test-origin.s3.eu-west-1.amazonaws.com/1/1/uploaded/adjuncts/uploaded");
+        result.OptimisedOrigin.Should().BeTrue("uploaded content is served from where it was uploaded");
+        A.CallTo(() => customerOriginStrategyRepository.GetCustomerOriginStrategy(A<AssetId>._, A<string>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task GetOrchestrationAdjunct_NoOrigin_NotOptimised()
+    {
+        // Arrange
+        var assetId = new AssetId(1, 1, nameof(GetOrchestrationAdjunct_NoOrigin_NotOptimised));
+        const string adjunctId = "empty";
+        A.CallTo(() => adjunctRepository.GetAdjunct(adjunctId, assetId, false)).Returns(
+            new Adjunct
+            {
+                Id = adjunctId,
+                AssetId = assetId,
+                Origin = null,
+                MediaType = "text/plain",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "Text",
+                Asset = new Asset()
+            });
+
+        // Act
+        var result = await sut.GetOrchestrationAdjunct(adjunctId, assetId);
+
+        // Assert
+        result.Should().NotBeNull();
+        result!.Origin.Should().BeNull();
+        result.OptimisedOrigin.Should().BeFalse();
+    }
 }

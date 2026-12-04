@@ -13,8 +13,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace DLCS.Repository.Migrations
 {
     [DbContext(typeof(DlcsContext))]
-    [Migration("20261203122951_Add HasUploadedContent to adjuncts")]
-    partial class AddHasUploadedContenttoadjuncts
+    [Migration("20261204163111_Add UploadedContent to adjuncts")]
+    partial class AddUploadedContenttoadjuncts
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -62,9 +62,6 @@ namespace DLCS.Repository.Migrations
                     b.Property<DateTime?>("Finished")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<bool>("HasUploadedContent")
-                        .HasColumnType("boolean");
-
                     b.Property<string>("IIIFLink")
                         .IsRequired()
                         .HasColumnType("text");
@@ -103,6 +100,9 @@ namespace DLCS.Repository.Migrations
 
                     b.Property<string>("Type")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UploadedContent")
                         .HasColumnType("text");
 
                     b.HasKey("Id", "AssetId");

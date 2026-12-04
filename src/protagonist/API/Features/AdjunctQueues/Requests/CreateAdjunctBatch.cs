@@ -80,7 +80,7 @@ public class CreateAdjunctBatchHandler(
                 batch.AddAdjunctBatchAdjunct(
                     doc.Processed.Id,
                     doc.Processed.AssetId,
-                    doc.IsHosted ? BatchStatus.Waiting : BatchStatus.Completed);
+                    doc.RequiresIngest ? BatchStatus.Waiting : BatchStatus.Completed);
             }
 
             await dbContext.SaveChangesAsync(cancellationToken);

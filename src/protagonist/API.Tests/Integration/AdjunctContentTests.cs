@@ -62,7 +62,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task PostContent_Returns201_AndStoresContent_WhenAdjunctHasNoContent()
+    public async Task PostContent_Returns201_UploadsAndQueuesIngest_WhenAdjunctHasNoContent()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
@@ -71,6 +71,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         await dbContext.Images.AddTestAsset(assetId)
             .WithTestAdjunct(adjunctId, mediaType: "text/plain", withoutContentSource: true, size: 0);
         await dbContext.SaveChangesAsync();
+        SetupSuccessfulIngestQueueing(assetId);
         var content = Encoding.UTF8.GetBytes("adjunct content");
 
         // Act
@@ -79,28 +80,32 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
-        adjunct.Size.Should().Be(content.Length);
-        adjunct.Origin.Should().BeNull();
+        adjunct.Origin.Should().BeNull("uploaded content has no 'origin'");
         adjunct.ExternalId.Should().BeNull();
-        adjunct.Finished.Should().NotBeNull();
-        adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}", "uploaded content is served by DLCS");
+        adjunct.Ingesting.Should().BeTrue();
+        adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}");
         adjunct.Content.Should().EndWith($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content");
+        adjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId), "GET shows content was uploaded");
 
-        await ShouldBeStored(assetId, adjunctId, content, "text/plain");
+        await ShouldBeUploaded(assetId, adjunctId, content, "text/plain");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeTrue();
-        dbAdjunct.Size.Should().Be(content.Length);
+        dbAdjunct.Origin.Should().BeNull();
+        dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
+        dbAdjunct.Ingesting.Should().BeTrue();
+        dbAdjunct.Size.Should().BeNull("Engine records the size on ingest");
 
-        await ShouldHaveStorage(assetId, 1, content.Length);
+        await ShouldHaveStorage(assetId, 1, 0, "counted as for any adjunct stored by DLCS");
 
-        A.CallTo(() => DeliverableNotificationSender.SendDeliverableModifiedMessage(
-            A<NotificationRecord<DLCS.Model.Assets.Adjunct>>.That.Matches(r =>
-                r.ChangeType == ChangeType.Update && r.After!.Id == adjunctId && r.After.HasUploadedContent),
-            A<CancellationToken>._)).MustHaveHappened();
         A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
-            A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Any(adj => adj.Id == adjunctId)),
-            A<CancellationToken>._)).MustNotHaveHappened();
+            A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a =>
+                a.Count == 1 && a[0].AssetId == assetId && a[0].Id == adjunctId),
+            A<CancellationToken>._)).MustHaveHappened();
+        A.CallTo(() => DeliverableNotificationSender.SendDeliverableModifiedMessage(
+            A<IReadOnlyCollection<NotificationRecord<DLCS.Model.Assets.Adjunct>>>.That.Matches(r =>
+                r.Count == 1 && r.First().ChangeType == ChangeType.Update && r.First().After!.AssetId == assetId &&
+                r.First().After!.Id == adjunctId),
+            A<CancellationToken>._)).MustHaveHappened();
     }
 
     [Fact]
@@ -111,9 +116,10 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, externalId: "https://example.org/external", size: 999);
+            .WithTestAdjunct(adjunctId, externalId: "https://example.org/external.txt");
         await dbContext.SaveChangesAsync();
-        var content = Encoding.UTF8.GetBytes("external now uploaded");
+        SetupSuccessfulIngestQueueing(assetId);
+        var content = Encoding.UTF8.GetBytes("adjunct content");
 
         // Act
         var response = await PostContent(assetId, adjunctId, content);
@@ -122,12 +128,13 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
         adjunct.ExternalId.Should().BeNull();
-        adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}");
-        adjunct.Content.Should().NotBeNull("adjunct content is now hosted by the platform");
-        adjunct.Size.Should().Be(content.Length);
+        adjunct.Origin.Should().BeNull();
+        adjunct.Ingesting.Should().BeTrue();
+        adjunct.Content.Should().NotBeNull("no longer external");
 
-        await ShouldBeStored(assetId, adjunctId, content, "image/jpeg");
-        await ShouldHaveStorage(assetId, 1, content.Length, "external adjunct was not previously counted");
+        await ShouldBeUploaded(assetId, adjunctId, content, "image/jpeg");
+        (await GetDbAdjunct(assetId, adjunctId)).UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
+        await ShouldHaveStorage(assetId, 1, 0, "external adjunct now stored by DLCS");
     }
 
     [Fact]
@@ -136,11 +143,12 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
+        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 500);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, origin: "https://example.org/origin.jpg", size: 1000);
+            .WithTestAdjunct(adjunctId, origin: "https://example.org/origin.jpg", size: 500);
         await dbContext.SaveChangesAsync();
-        var content = Encoding.UTF8.GetBytes("replaces ingested");
+        SetupSuccessfulIngestQueueing(assetId);
+        var content = Encoding.UTF8.GetBytes("adjunct content");
 
         // Act
         var response = await PostContent(assetId, adjunctId, content);
@@ -149,59 +157,43 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
         adjunct.Origin.Should().BeNull();
+        adjunct.Ingesting.Should().BeTrue();
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.Origin.Should().BeNull();
-        dbAdjunct.HasUploadedContent.Should().BeTrue();
+        dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
+        dbAdjunct.Size.Should().Be(500, "retained so Engine can calculate the stored size change");
 
-        await ShouldBeStored(assetId, adjunctId, content, "image/jpeg");
-        await ShouldHaveStorage(assetId, 1, content.Length,
-            "hosted adjunct was already counted, size is replaced by uploaded content");
+        await ShouldBeUploaded(assetId, adjunctId, content, "image/jpeg");
+        await ShouldHaveStorage(assetId, 1, 500, "Engine adjusts storage on ingest");
     }
 
     [Fact]
-    public async Task PostContent_Returns200_AndCountsSize_WhenAdjunctOptimised()
+    public async Task PostContent_Returns200_AndReplacesContent_WhenContentPreviouslyUploaded()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 0);
+        await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, origin: "s3://eu-west-1/customer-bucket/key.jpg", size: 3000, optimised: true);
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", withoutContentSource: true, size: 0);
         await dbContext.SaveChangesAsync();
-        var content = Encoding.UTF8.GetBytes("now stored by dlcs");
+        SetupSuccessfulIngestQueueing(assetId);
+
+        (await PostContent(assetId, adjunctId, Encoding.UTF8.GetBytes("first"))).StatusCode.Should()
+            .Be(HttpStatusCode.Created);
+        await dbContext.Adjuncts.Where(a => a.AssetId == assetId && a.Id == adjunctId)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Ingesting, false));
+        var content = Encoding.UTF8.GetBytes("second");
 
         // Act
         var response = await PostContent(assetId, adjunctId, content);
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.Optimised.Should().BeFalse("content is now stored by DLCS, not at an optimised origin");
-
-        await ShouldHaveStorage(assetId, 1, content.Length, "optimised size was never counted, uploaded size is");
-    }
-
-    [Fact]
-    public async Task PostContent_Returns200_AndReplacesContent_WhenAdjunctHasUploadedContent()
-    {
-        // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
-        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
-        await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, hasUploadedContent: true, size: 1000);
-        await dbContext.SaveChangesAsync();
-        var content = Encoding.UTF8.GetBytes("replacement content");
-
-        // Act
-        var response = await PostContent(assetId, adjunctId, content);
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        await ShouldBeStored(assetId, adjunctId, content, "image/jpeg");
-        await ShouldHaveStorage(assetId, 1, content.Length);
+        var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.Origin.Should().BeNull();
+        await ShouldBeUploaded(assetId, adjunctId, content, "text/plain");
+        await ShouldHaveStorage(assetId, 1, 0, "counted once");
     }
 
     [Fact]
@@ -210,7 +202,6 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1);
         await dbContext.Images.AddTestAsset(assetId)
             .WithTestAdjunct(adjunctId, origin: "https://example.org/origin.jpg");
         await dbContext.SaveChangesAsync();
@@ -227,67 +218,32 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
         dbAdjunct.Origin.Should().Be("https://example.org/origin.jpg", "adjunct was not updated");
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
-
-        var stored = await amazonS3.ListObjectsV2Async(new ListObjectsV2Request
-        {
-            BucketName = LocalStackFixture.StorageBucketName,
-            Prefix = $"{assetId}/adjuncts/{adjunctId}"
-        });
-        (stored.S3Objects ?? []).Should().BeEmpty("content is rejected before being stored");
-
-        await ShouldHaveStorage(assetId, 1, 0, "storage unchanged");
+        dbAdjunct.UploadedContent.Should().BeNull();
+        await ShouldNotBeUploaded(assetId, adjunctId);
     }
 
     [Fact]
-    public async Task PostContent_Returns507_WhenStoragePolicyExceeded()
-    {
-        // Arrange - 'small' policy allows 100 bytes, which is already exceeded
-        var assetId = AssetIdGenerator.GetAssetId();
-        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, storagePolicy: "small", sizeOfStored: 101);
-        await dbContext.Images.AddTestAsset(assetId).WithTestAdjunct(adjunctId, withoutContentSource: true);
-        await dbContext.SaveChangesAsync();
-
-        // Act
-        var response = await PostContent(assetId, adjunctId, Encoding.UTF8.GetBytes("over the limit"));
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.InsufficientStorage);
-        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
-        error.Detail.Should().Contain("storage policy size limit has been exceeded");
-
-        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
-        await ShouldHaveStorage(assetId, 0, 0);
-    }
-
-    [Fact]
-    public async Task PostContent_ReturnsSuccess_WhenNotificationFails()
+    public async Task PostContent_Returns500_WhenIngestNotQueued()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, mediaType: "text/plain", withoutContentSource: true, size: 0);
+            .WithTestAdjunct(adjunctId, withoutContentSource: true, size: 0);
         await dbContext.SaveChangesAsync();
-        var content = Encoding.UTF8.GetBytes("notification fails");
-
-        A.CallTo(() => DeliverableNotificationSender.SendDeliverableModifiedMessage(
-                A<NotificationRecord<DLCS.Model.Assets.Adjunct>>.That.Matches(r => r.After!.Id == adjunctId),
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a[0].AssetId == assetId),
                 A<CancellationToken>._))
-            .Throws(new InvalidOperationException("notification failed"));
+            .ReturnsLazily(_ => Task.FromResult(0));
 
         // Act
-        var response = await PostContent(assetId, adjunctId, content);
+        var response = await PostContent(assetId, adjunctId, Encoding.UTF8.GetBytes("content"));
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.Created, "content is stored even if notification fails");
-        await ShouldBeStored(assetId, adjunctId, content, "text/plain");
-        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeTrue();
-        await ShouldHaveStorage(assetId, 1, content.Length);
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
+        error.Detail.Should().Contain("failed submission for ingestion");
     }
 
     public static TheoryData<string, byte[]> InvalidAnnotationsContent => new()
@@ -307,7 +263,6 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId(assetPostfix: type);
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId)
             .WithTestAdjunct(adjunctId, type: "AnnotationPage", mediaType: "application/json",
                 iiifLinkType: DLCS.Model.Assets.IIIFLinkType.Annotations, withoutContentSource: true, size: 0);
@@ -322,14 +277,8 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         error.Detail.Should().Contain("must be valid UTF-8 JSON, without a byte-order mark, as its 'iiifLink' is 'annotations'");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
-        var stored = await amazonS3.ListObjectsV2Async(new ListObjectsV2Request
-        {
-            BucketName = LocalStackFixture.StorageBucketName,
-            Prefix = $"{assetId}/adjuncts/{adjunctId}"
-        });
-        (stored.S3Objects ?? []).Should().BeEmpty("content is rejected before being stored");
-        await ShouldHaveStorage(assetId, 0, 0);
+        dbAdjunct.UploadedContent.Should().BeNull();
+        await ShouldNotBeUploaded(assetId, adjunctId);
     }
 
     [Fact]
@@ -338,11 +287,11 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId)
             .WithTestAdjunct(adjunctId, type: "AnnotationPage", mediaType: "application/json",
                 iiifLinkType: DLCS.Model.Assets.IIIFLinkType.Annotations, withoutContentSource: true, size: 0);
         await dbContext.SaveChangesAsync();
+        SetupSuccessfulIngestQueueing(assetId);
         var content = Encoding.UTF8.GetBytes("{\"id\": \"https://example.org/anno\", \"type\": \"AnnotationPage\"}");
 
         // Act
@@ -350,7 +299,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Created);
-        await ShouldBeStored(assetId, adjunctId, content, "application/json");
+        await ShouldBeUploaded(assetId, adjunctId, content, "application/json");
     }
 
     [Fact]
@@ -358,7 +307,6 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
-        await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId);
         await dbContext.SaveChangesAsync();
 
@@ -383,8 +331,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
+        await ShouldNotBeUploaded(assetId, adjunctId);
     }
 
     [Fact]
@@ -404,8 +351,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
-        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
+        await ShouldNotBeUploaded(assetId, adjunctId);
     }
 
     [Fact]
@@ -430,25 +376,26 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task PutAdjunct_RetainsUploadedContent_WhenNoOriginOrExternalId()
+    public async Task PutAdjunct_RetainsUploadedContent_WithoutReingest_WhenNoOriginOrExternalId()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         var finished = DateTime.UtcNow.AddDays(-1);
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
+        await AddCustomerStorage(assetId, numberOfAdjuncts: 1);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, hasUploadedContent: true, size: 1000);
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId), size: 1000,
+                optimised: true);
         await dbContext.SaveChangesAsync();
         await dbContext.Adjuncts.Where(a => a.AssetId == assetId && a.Id == adjunctId)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Finished, finished));
 
         const string json = """
                             {
-                              "@type": "Image",
-                              "iiifLink": "rendering",
-                              "mediaType": "image/jpeg",
-                              "motivation": "updated"
+                              "@type": "Text",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "text/plain",
+                              "label": { "en": [ "new label" ] }
                             }
                             """;
 
@@ -458,35 +405,41 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
-        adjunct.Motivation.Should().Be("updated");
-        adjunct.IIIFLink.Should().Be("rendering");
-        adjunct.Size.Should().Be(1000, "uploaded content retained");
-        adjunct.PublicId.Should().NotBeNull("uploaded content retained");
+        adjunct.Label!["en"].Should().ContainSingle("new label");
+        adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}", "uploaded content is still served");
+        adjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId),
+            "not required to be supplied when updating metadata");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeTrue();
+        dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
+        dbAdjunct.Size.Should().Be(1000);
+        dbAdjunct.Optimised.Should().BeTrue();
         dbAdjunct.Finished.Should().BeCloseTo(finished, TimeSpan.FromSeconds(1));
+        await ShouldHaveStorage(assetId, 1, 0, "storage unchanged");
 
-        await ShouldHaveStorage(assetId, 1, 1000, "metadata-only update doesn't change storage");
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+            A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Any(adj => adj.AssetId == assetId)),
+            A<CancellationToken>._)).MustNotHaveHappened();
     }
 
     [Fact]
-    public async Task PutAdjunct_DecrementsStorage_WhenUploadedContentReplacedByExternalId()
+    public async Task PutAdjunct_IgnoresSuppliedUploadedContent()
     {
-        // Arrange
+        // Arrange - e.g. a client sending back the JSON from a GET, with 'uploadedContent' changed
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
+        await AddCustomerStorage(assetId, numberOfAdjuncts: 1);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, hasUploadedContent: true, size: 1000);
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId),
+                size: 1000, optimised: true);
         await dbContext.SaveChangesAsync();
 
         const string json = """
                             {
-                              "@type": "Image",
+                              "@type": "Text",
                               "iiifLink": "seeAlso",
-                              "mediaType": "image/jpeg",
-                              "externalId": "https://example.org/external"
+                              "mediaType": "text/plain",
+                              "uploadedContent": "https://example.org/somewhere-else"
                             }
                             """;
 
@@ -495,68 +448,58 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.UploadedContent.Should().Be(UploadedAt(assetId, adjunctId));
+        (await GetDbAdjunct(assetId, adjunctId)).UploadedContent.Should().Be(UploadedAt(assetId, adjunctId));
+    }
 
+    [Fact]
+    public async Task PutAdjunct_ReleasesUploadedContent_WhenExternalIdSupplied()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await AddCustomerStorage(assetId, numberOfAdjuncts: 1);
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId), size: 1000,
+                optimised: true);
+        await dbContext.SaveChangesAsync();
+
+        const string json = """
+                            {
+                              "@type": "Text",
+                              "iiifLink": "seeAlso",
+                              "mediaType": "text/plain",
+                              "externalId": "https://example.org/external.txt"
+                            }
+                            """;
+
+        // Act
+        var response = await PutAdjunct(assetId, adjunctId, json);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
-        dbAdjunct.ExternalId.Should().Be(new Uri("https://example.org/external"));
-
-        await ShouldHaveStorage(assetId, 0, 0, "uploaded content no longer stored");
+        dbAdjunct.UploadedContent.Should().BeNull();
+        dbAdjunct.ExternalId.Should().Be(new Uri("https://example.org/external.txt"));
+        await ShouldHaveStorage(assetId, 0, 0, "no longer stored by DLCS");
 
         A.CallTo(() => DeliverableNotificationSender.SendDeliverableModifiedMessage(
             A<IReadOnlyCollection<NotificationRecord<DLCS.Model.Assets.Adjunct>>>.That.Matches(r =>
-                r.Single().ChangeType == ChangeType.Update && r.Single().Before!.HasUploadedContent &&
-                !r.Single().After!.HasUploadedContent),
+                r.Count == 1 && r.First().Before!.UploadedContent != null && r.First().After!.UploadedContent == null &&
+                r.First().After!.AssetId == assetId),
             A<CancellationToken>._)).MustHaveHappened();
     }
 
     [Fact]
-    public async Task PutAdjunct_RetainsStorage_WhenUploadedContentReplacedByOrigin()
+    public async Task DeleteAdjunct_DecrementsStorage_WhenUploadedContent()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
+        await AddCustomerStorage(assetId, numberOfAdjuncts: 1);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, hasUploadedContent: true, size: 1000);
-        await dbContext.SaveChangesAsync();
-
-        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
-                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a.Single().AssetId == assetId),
-                A<CancellationToken>._))
-            .ReturnsLazily(_ => Task.FromResult(1));
-
-        const string json = """
-                            {
-                              "@type": "Image",
-                              "iiifLink": "seeAlso",
-                              "mediaType": "image/jpeg",
-                              "origin": "https://example.org/origin.jpg"
-                            }
-                            """;
-
-        // Act
-        var response = await PutAdjunct(assetId, adjunctId, json);
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.HasUploadedContent.Should().BeFalse();
-        dbAdjunct.Origin.Should().Be("https://example.org/origin.jpg");
-        dbAdjunct.Size.Should().Be(1000, "size retained so Engine can calculate stored size delta");
-
-        await ShouldHaveStorage(assetId, 1, 1000, "still stored by DLCS, Engine will adjust size on ingest");
-    }
-
-    [Fact]
-    public async Task DeleteAdjunct_ReducesStorage_WhenUploadedContent()
-    {
-        // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
-        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
-        await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, hasUploadedContent: true, size: 1000);
+            .WithTestAdjunct(adjunctId, uploadedContent: UploadedAt(assetId, adjunctId), size: 1000, optimised: true);
         await dbContext.SaveChangesAsync();
 
         // Act
@@ -565,7 +508,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        await ShouldHaveStorage(assetId, 0, 0);
+        await ShouldHaveStorage(assetId, 0, 0, "optimised, so only the count was held");
     }
 
     [Fact]
@@ -604,6 +547,17 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
             .PostAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content", byteContent);
     }
 
+    /// <summary>
+    /// Stub the ingest notification sender to report every adjunct for the asset as queued. Unstubbed it returns 0,
+    /// which the handler treats as a failure to queue (500)
+    /// </summary>
+    private static void SetupSuccessfulIngestQueueing(AssetId assetId)
+        => A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+                A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a => a[0].AssetId == assetId),
+                A<CancellationToken>._))
+            .ReturnsLazily((IReadOnlyList<DLCS.Model.Assets.Adjunct> a, CancellationToken _) =>
+                Task.FromResult(a.Count));
+
     private Task<HttpResponseMessage> PutAdjunct(AssetId assetId, string adjunctId, string json)
         => httpClient.AsCustomer(assetId.Customer)
             .PutAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}",
@@ -612,12 +566,10 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     private Task<DLCS.Model.Assets.Adjunct> GetDbAdjunct(AssetId assetId, string adjunctId)
         => dbContext.Adjuncts.AsNoTracking().SingleAsync(a => a.AssetId == assetId && a.Id == adjunctId);
 
-    private async Task AddCustomerStorage(AssetId assetId, int numberOfAdjuncts = 0, long sizeOfAdjuncts = 0,
-        string storagePolicy = "default", long sizeOfStored = 0)
+    private async Task AddCustomerStorage(AssetId assetId, int numberOfAdjuncts = 0, long sizeOfAdjuncts = 0)
     {
         await dbContext.CustomerStorages.AddTestCustomerStorage(customer: assetId.Customer,
-            numberOfAdjuncts: numberOfAdjuncts, sizeOfAdjuncts: sizeOfAdjuncts, storagePolicy: storagePolicy,
-            sizeOfStored: sizeOfStored);
+            numberOfAdjuncts: numberOfAdjuncts, sizeOfAdjuncts: sizeOfAdjuncts);
         await dbContext.CustomerStorages.AddTestCustomerStorage(customer: assetId.Customer, space: assetId.Space,
             numberOfAdjuncts: numberOfAdjuncts, sizeOfAdjuncts: sizeOfAdjuncts);
     }
@@ -635,14 +587,29 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         }
     }
 
-    private async Task ShouldBeStored(AssetId assetId, string adjunctId, byte[] expected, string contentType)
+    private static string UploadKey(AssetId assetId, string adjunctId) => $"{assetId}/adjuncts/{adjunctId}";
+
+    private static string UploadedAt(AssetId assetId, string adjunctId)
+        => $"https://{LocalStackFixture.OriginBucketName}.s3.eu-west-1.amazonaws.com/{UploadKey(assetId, adjunctId)}";
+
+    private async Task ShouldBeUploaded(AssetId assetId, string adjunctId, byte[] expected, string contentType)
     {
-        using var item = await amazonS3.GetObjectAsync(LocalStackFixture.StorageBucketName,
-            $"{assetId}/adjuncts/{adjunctId}");
+        using var item = await amazonS3.GetObjectAsync(LocalStackFixture.OriginBucketName,
+            UploadKey(assetId, adjunctId));
         item.Headers.ContentType.Should().Be(contentType, "adjunct mediaType is used as content-type");
         using var memoryStream = new MemoryStream();
         await item.ResponseStream.CopyToAsync(memoryStream);
         memoryStream.ToArray().Should().BeEquivalentTo(expected);
+    }
+
+    private async Task ShouldNotBeUploaded(AssetId assetId, string adjunctId)
+    {
+        var stored = await amazonS3.ListObjectsV2Async(new ListObjectsV2Request
+        {
+            BucketName = LocalStackFixture.OriginBucketName,
+            Prefix = UploadKey(assetId, adjunctId)
+        });
+        (stored.S3Objects ?? []).Should().BeEmpty("content is rejected before being stored");
     }
 
     /// <summary>

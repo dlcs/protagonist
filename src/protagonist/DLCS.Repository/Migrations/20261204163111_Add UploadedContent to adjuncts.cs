@@ -5,24 +5,23 @@
 namespace DLCS.Repository.Migrations
 {
     /// <inheritdoc />
-    public partial class AddHasUploadedContenttoadjuncts : Migration
+    public partial class AddUploadedContenttoadjuncts : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<bool>(
-                name: "HasUploadedContent",
+            migrationBuilder.AddColumn<string>(
+                name: "UploadedContent",
                 table: "Adjuncts",
-                type: "boolean",
-                nullable: false,
-                defaultValue: false);
+                type: "text",
+                nullable: true);
         }
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropColumn(
-                name: "HasUploadedContent",
+                name: "UploadedContent",
                 table: "Adjuncts");
         }
     }

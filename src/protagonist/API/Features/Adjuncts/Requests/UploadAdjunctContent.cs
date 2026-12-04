@@ -1,14 +1,12 @@
 using System.Data;
 using System.IO;
 using System.Text.Json;
-using API.Infrastructure;
-using API.Infrastructure.Messaging.General;
 using API.Infrastructure.Requests;
 using DLCS.AWS.S3;
+using DLCS.AWS.S3.Models;
 using DLCS.Core;
 using DLCS.Core.Types;
 using DLCS.Model.Assets;
-using DLCS.Model.Storage;
 using DLCS.Repository;
 using DLCS.Repository.Adjuncts;
 using MediatR;
@@ -18,8 +16,9 @@ using Microsoft.Extensions.Logging;
 namespace API.Features.Adjuncts.Requests;
 
 /// <summary>
-/// Store binary content for an existing adjunct. Content is written directly to storage, without Engine involvement,
-/// and any 'origin' or 'externalId' is cleared.
+/// Supply binary content for an existing adjunct. The content is saved to the DLCS origin bucket, the adjunct's
+/// 'UploadedContent' is set to that location ('origin' and 'externalId' are cleared) and it is queued for ingestion
+/// by Engine.
 /// </summary>
 public class UploadAdjunctContent(AssetId assetId, string adjunctId, byte[] content)
     : IRequest<ModifyEntityResult<Adjunct>>
@@ -35,105 +34,90 @@ public class UploadAdjunctContentHandler(
     DlcsContext dbContext,
     IBucketWriter bucketWriter,
     IStorageKeyGenerator storageKeyGenerator,
-    IStorageRepository storageRepository,
-    IDeliverableNotificationSender deliverableNotificationSender,
+    AdjunctUpsertService adjunctUpsertService,
     ILogger<UploadAdjunctContentHandler> logger)
     : IRequestHandler<UploadAdjunctContent, ModifyEntityResult<Adjunct>>
 {
     public async Task<ModifyEntityResult<Adjunct>> Handle(UploadAdjunctContent request,
         CancellationToken cancellationToken)
     {
-        var adjunct = await dbContext.Adjuncts
+        var dbAdjunct = await dbContext.Adjuncts
             .FindAdjunct(request.AdjunctId, request.AssetId)
             .SingleOrDefaultAsync(cancellationToken);
 
-        if (adjunct == null)
+        if (dbAdjunct == null)
         {
             return ModifyEntityResult<Adjunct>.Failure(
                 $"Couldn't find an adjunct with the id {request.AdjunctId} for asset {request.AssetId}",
                 WriteResult.NotFound);
         }
 
-        // Engine reads the adjunct when it processes the ingest request, and writes to the same storage location, so
-        // uploading content mid-ingest would leave the stored bytes and database out of sync
-        if (adjunct.Ingesting == true)
+        // Engine reads the adjunct, and its origin, when it processes the ingest request. Uploading content mid-ingest
+        // could replace the bytes Engine is reading, leaving the recorded size out of sync
+        if (dbAdjunct.Ingesting == true)
         {
             return ModifyEntityResult<Adjunct>.Failure(
-                $"Cannot upload content for {adjunct.Identifier()} as it is currently being ingested from its 'origin'. " +
+                $"Cannot upload content for {dbAdjunct.Identifier()} as it is currently being ingested. " +
                 "Wait for ingest to complete. If ingest was not submitted, update the adjunct to resubmit it",
                 WriteResult.Conflict);
         }
 
-        // Orchestrator parses 'annotations' adjuncts as JSON to rewrite their id, so reject content it can't parse
-        if (adjunct.IIIFLink == IIIFLinkType.Annotations && !IsValidJson(request.Content))
+        // Engine would fail ingest of invalid 'annotations' content, but checking here gives immediate feedback and
+        // avoids storing content that can't be used
+        if (dbAdjunct.IIIFLink == IIIFLinkType.Annotations && !IsValidJson(request.Content))
         {
             return ModifyEntityResult<Adjunct>.Failure(
-                $"Content for {adjunct.Identifier()} must be valid UTF-8 JSON, without a byte-order mark, as its 'iiifLink' is 'annotations'",
+                $"Content for {dbAdjunct.Identifier()} must be valid UTF-8 JSON, without a byte-order mark, as its 'iiifLink' is 'annotations'",
                 WriteResult.BadRequest);
         }
 
-        // Content isn't ingested by Engine, so carry out the same storage policy check here
-        var storageMetrics = await storageRepository.GetStorageMetrics(request.AssetId.Customer, cancellationToken);
-        if (!storageMetrics.CanStoreAssetSize(0, 0))
-        {
-            return ModifyEntityResult<Adjunct>.Failure(
-                $"Unable to store content for {adjunct.Identifier()} as the storage policy size limit has been exceeded: maximum is {storageMetrics.MaximumTotalSizeOfStoredImages} bytes",
-                WriteResult.StorageLimitExceeded);
-        }
+        var hadContent = dbAdjunct.HasContent();
 
-        var original = adjunct.Clone();
-        var hadContent = original.HasContent();
-        var wasStored = original.IsStoredByDlcs();
-        var previousStoredSize = original.CountsTowardStoredSize() ? original.Size ?? 0 : 0;
-        var newSize = request.Content.LongLength;
-
-        // Write to the same location that Engine writes ingested adjuncts to, so it is served in the same way
-        var storageLocation = storageKeyGenerator.GetStoredAdjunctLocation(request.AssetId, adjunct);
+        var originLocation = storageKeyGenerator.GetAdjunctAtOriginLocation(request.AssetId, dbAdjunct.Id);
         using (var stream = new MemoryStream(request.Content))
         {
-            if (!await bucketWriter.WriteToBucket(storageLocation, stream, adjunct.MediaType))
+            if (!await bucketWriter.WriteToBucket(originLocation, stream, dbAdjunct.MediaType))
             {
-                logger.LogError("Failed to upload content for {AdjunctIdentifier} to {StorageLocation}",
-                    adjunct.Identifier(), storageLocation);
+                logger.LogError("Failed to upload content for {AdjunctIdentifier} to {OriginLocation}",
+                    dbAdjunct.Identifier(), originLocation);
                 return ModifyEntityResult<Adjunct>.Failure(
-                    $"Failed to store content for {adjunct.Identifier()}", WriteResult.Error);
+                    $"Failed to store content for {dbAdjunct.Identifier()}", WriteResult.Error);
             }
         }
 
-        adjunct.Origin = null;
-        adjunct.ExternalId = null;
-        adjunct.Optimised = false;
-        adjunct.HasUploadedContent = true;
-        adjunct.Size = newSize;
-        adjunct.Error = null;
-        adjunct.Ingesting = false;
-        adjunct.Finished = DateTime.UtcNow;
+        // Update via the same path as a PUT, so storage counts, ingestion and notifications are handled the same way.
+        // Engine ingests from 'UploadedContent' in the same way as from an 'origin'
+        var incoming = dbAdjunct.Clone();
+        incoming.Origin = null;
+        incoming.ExternalId = null;
+        incoming.UploadedContent = originLocation.GetHttpUri().ToString();
+        incoming.SetFieldsForIngestion();
 
+        AdjunctDocument processed;
         await using var transaction =
             await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         try
         {
-            if (!wasStored)
-            {
-                await storageRepository.IncrementAdjunctCount(request.AssetId, cancellationToken);
-            }
-
-            await storageRepository.AdjustAdjunctStoredSize(request.AssetId, newSize - previousStoredSize,
-                cancellationToken);
-
+            processed = await adjunctUpsertService.HandleAdjunct(incoming, dbAdjunct, cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
         catch (Exception ex)
         {
             await transaction.RollbackAsync(CancellationToken.None);
-            logger.LogError(ex, "Error saving uploaded content for {AdjunctIdentifier}", adjunct.Identifier());
-            return ModifyEntityResult<Adjunct>.Failure($"Unknown error saving content for {adjunct.Identifier()}");
+            logger.LogError(ex, "Error saving uploaded content for {AdjunctIdentifier}", dbAdjunct.Identifier());
+            return ModifyEntityResult<Adjunct>.Failure($"Unknown error saving content for {dbAdjunct.Identifier()}");
         }
 
-        await RaiseNotification(original, adjunct, cancellationToken);
+        if (!await adjunctUpsertService.SendNotifications([processed], cancellationToken))
+        {
+            return ModifyEntityResult<Adjunct>.Failure(
+                $"Content for {dbAdjunct.Identifier()} was stored but failed submission for ingestion. Update the adjunct to resubmit it",
+                WriteResult.Error);
+        }
 
-        return ModifyEntityResult<Adjunct>.Success(adjunct, hadContent ? WriteResult.Updated : WriteResult.Created);
+        return ModifyEntityResult<Adjunct>.Success(processed.Processed,
+            hadContent ? WriteResult.Updated : WriteResult.Created);
     }
 
     /// <summary>
@@ -154,21 +138,6 @@ public class UploadAdjunctContentHandler(
         catch (JsonException)
         {
             return false;
-        }
-    }
-
-    private async Task RaiseNotification(Adjunct original, Adjunct updated, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await deliverableNotificationSender.SendDeliverableModifiedMessage(
-                NotificationRecord<Adjunct>.Update(original, updated, false), cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            // Content is stored and saved by this point, so don't return an error because notification failed
-            logger.LogWarning(ex, "Error raising update notification for uploaded content of {AdjunctIdentifier}",
-                updated.Identifier());
         }
     }
 }

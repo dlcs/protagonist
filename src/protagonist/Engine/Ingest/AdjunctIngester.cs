@@ -1,9 +1,9 @@
 ﻿using DLCS.AWS.Configuration;
 using DLCS.Core.Types;
+using DLCS.Model.Assets;
 using DLCS.Model.Customers;
 using DLCS.Model.Messaging;
 using Engine.Data;
-using Microsoft.AspNetCore.Components;
 
 namespace Engine.Ingest;
 
@@ -54,13 +54,26 @@ public class AdjunctIngester(
             return new IngestResult(null, IngestResultStatus.Failed);
         }
         
-        // get any matching CustomerOriginStrategy
-        var customerOriginStrategy = await GetCustomerOriginStrategy(adjunct);
+        // get any matching CustomerOriginStrategy. Uploaded content has no 'origin' to match, it is in the DLCS origin
+        // bucket so is handled as for assets uploaded to the DLCS (optimised, served from where it is)
+        var customerOriginStrategy = adjunct.HasUploadedContent()
+            ? GetUploadedContentStrategy(adjunct)
+            : await GetCustomerOriginStrategy(adjunct);
 
         // now ingest the adjunct
         var status = await executor.IngestAdjunct(adjunct, customerOriginStrategy, cancellationToken);
         return status;
     }
+
+    private static CustomerOriginStrategy GetUploadedContentStrategy(Adjunct adjunct)
+        => new()
+        {
+            Id = "_uploaded_content_",
+            Customer = adjunct.AssetId.Customer,
+            Regex = string.Empty,
+            Strategy = OriginStrategyType.S3Ambient,
+            Optimised = true,
+        };
 }
 
 public class AdjunctIngestResult(string adjunctId, AssetId? assetId, IngestResultStatus ingestResult)

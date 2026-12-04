@@ -108,6 +108,15 @@ public interface IStorageKeyGenerator
     RegionalisedObjectInBucket GetAssetAtOriginLocation(AssetId assetId);
 
     /// <summary>
+    /// Get <see cref="RegionalisedObjectInBucket"/> for adjunct content uploaded directly to the DLCS (e.g. via the
+    /// API). This is in the origin bucket, under the asset's origin root, so is removed when the asset is deleted.
+    /// </summary>
+    /// <param name="assetId">Id of Asset owning the Adjunct</param>
+    /// <param name="adjunctId">Id of the Adjunct</param>
+    /// <returns><see cref="RegionalisedObjectInBucket"/> for uploaded adjunct content</returns>
+    RegionalisedObjectInBucket GetAdjunctAtOriginLocation(AssetId assetId, string adjunctId);
+
+    /// <summary>
     /// Ensure the <see cref="RegionalisedObjectInBucket"/> object has region property set.
     /// </summary>
     /// <param name="objectInBucket">Object to ensure region set on</param>

@@ -47,6 +47,7 @@ public class DapperAdjunctRepository(
             Id = firstAdjunct.Id,
             AssetId = AssetId.FromString(firstAdjunct.AssetId),
             Origin = firstAdjunct.Origin,
+            UploadedContent = firstAdjunct.UploadedContent,
             IIIFLink = ((string)firstAdjunct.IIIFLink).GetEnumFromString<IIIFLinkType>(),
             MediaType = firstAdjunct.MediaType,
             Type = firstAdjunct.Type,
@@ -69,7 +70,7 @@ public class DapperAdjunctRepository(
 
     private const string AdjunctSql =
         """
-        SELECT "Adjuncts"."Id", "Adjuncts"."AssetId", "Adjuncts"."Origin", "Adjuncts"."IIIFLink",
+        SELECT "Adjuncts"."Id", "Adjuncts"."AssetId", "Adjuncts"."Origin", "Adjuncts"."UploadedContent", "Adjuncts"."IIIFLink",
         "Adjuncts"."MediaType", "Adjuncts"."Type", "Images"."Roles", "Images"."Tags", "Images"."Reference1",
         "Images"."Reference2", "Images"."Reference3", "Images"."NumberReference1", "Images"."NumberReference2",
         "Images"."NumberReference3", "Images"."Manifests"

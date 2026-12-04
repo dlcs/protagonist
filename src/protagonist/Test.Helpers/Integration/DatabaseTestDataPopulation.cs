@@ -75,12 +75,10 @@ public static class DatabaseTestDataPopulation
         string profile = null, LanguageMap label = null,
         string[] language = null, string? externalId = null, DateTime? created = null,
         long? size = null, string? motivation = null, string? origin = null, string? provides = null,
-        bool optimised = false, int? batch = null, bool withoutContentSource = false, bool hasUploadedContent = false)
+        bool optimised = false, int? batch = null, bool withoutContentSource = false, string? uploadedContent = null)
     {
         asset.Result.Entity.Adjuncts ??= [];
-        externalId ??= origin == null && !withoutContentSource && !hasUploadedContent
-            ? "https://someHost.com/someUri"
-            : null;
+        externalId ??= origin == null && !withoutContentSource && uploadedContent == null ? "https://someHost.com/someUri" : null;
         asset.Result.Entity.Adjuncts.Add(new Adjunct
         {
             Id = id,
@@ -99,7 +97,7 @@ public static class DatabaseTestDataPopulation
             Provides = provides,
             Optimised = optimised,
             Batch = batch,
-            HasUploadedContent = hasUploadedContent,
+            UploadedContent = uploadedContent,
         });
 
         return asset;
