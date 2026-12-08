@@ -29,18 +29,18 @@ public class AdjunctXTests
     };
 
     [Fact]
-    public void IsHosted_ReturnsTrue_WhenOriginSet()
+    public void HasOrigin_ReturnsTrue_WhenOriginSet()
     {
-        BuildAdjunct("https://example.com/file.jpg").IsHosted().Should().BeTrue();
+        BuildAdjunct("https://example.com/file.jpg").HasOrigin().Should().BeTrue();
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" ")]
-    public void IsHosted_ReturnsFalse_WhenOriginNullOrEmpty(string origin)
+    public void HasOrigin_ReturnsFalse_WhenOriginNullOrEmpty(string origin)
     {
-        BuildAdjunct(origin).IsHosted().Should().BeFalse();
+        BuildAdjunct(origin).HasOrigin().Should().BeFalse();
     }
     
     [Fact]
@@ -66,12 +66,12 @@ public class AdjunctXTests
     }
 
     [Fact]
-    public void UploadedContent_IsStoredByDlcs_ButNotHosted()
+    public void UploadedContent_IsHosted_ButHasNoOrigin()
     {
         var adjunct = BuildAdjunct(null, uploadedContent: Uploaded);
 
-        adjunct.IsHosted().Should().BeFalse("there is no 'origin' to ingest from");
-        adjunct.IsStoredByDlcs().Should().BeTrue();
+        adjunct.HasOrigin().Should().BeFalse("there is no 'origin' to ingest from");
+        adjunct.IsHosted().Should().BeTrue();
         adjunct.HasContent().Should().BeTrue();
         adjunct.HasOriginOrExternalId().Should().BeFalse();
         adjunct.HasUploadedContent().Should().BeTrue();
@@ -79,22 +79,22 @@ public class AdjunctXTests
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public void CountsTowardStoredSize_UploadedContent_OnlyUntilOptimised(bool optimised, bool expected)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CountsTowardStoredSize_UploadedContent_AlwaysCounts(bool optimised)
     {
-        BuildAdjunct(null, optimised, uploadedContent: Uploaded).CountsTowardStoredSize().Should().Be(expected);
+        BuildAdjunct(null, optimised, uploadedContent: Uploaded).CountsTowardStoredSize().Should().BeTrue();
     }
 
     [Theory]
     [InlineData("https://example.com/file.jpg", null, true, true)]
     [InlineData(null, "https://example.com/external.jpg", false, true)]
     [InlineData(null, null, false, false)]
-    public void IsStoredByDlcs_And_HasContent(string? origin, string? externalId, bool stored, bool hasContent)
+    public void IsHosted_And_HasContent(string? origin, string? externalId, bool stored, bool hasContent)
     {
         var adjunct = BuildAdjunct(origin, externalId: externalId);
 
-        adjunct.IsStoredByDlcs().Should().Be(stored);
+        adjunct.IsHosted().Should().Be(stored);
         adjunct.HasContent().Should().Be(hasContent);
     }
 }

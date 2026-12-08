@@ -187,6 +187,8 @@ public class AdjunctsController(
     {
         // Read manually rather than via IHttpMaxRequestBodySizeFeature, as that requires catching Kestrel's
         // BadHttpRequestException and isn't supported by TestServer, so couldn't be tested.
+        // Kestrel's global MaxRequestBodySize (100 MB, set in Startup) still applies first, so maxSize only has an
+        // effect below that.
         // 81920 matches the Stream.CopyTo default buffer size - the largest multiple of 4096 below the 85000 byte Large
         // Object Heap threshold. Buffer size doesn't affect the limit, which is checked on every read
         using var memoryStream = new MemoryStream();

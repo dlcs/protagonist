@@ -63,5 +63,5 @@ public class AdjunctUpdatedHandler(
     // content - which is served from the origin bucket, so Engine doesn't store a copy). External adjuncts and those
     // without content have nothing stored, so there is nothing to clean up
     private static bool NoCleanupRequired(DLCS.Model.Assets.Adjunct adjunctBefore, DLCS.Model.Assets.Adjunct adjunctAfter) =>
-        !adjunctBefore.IsHosted() || !adjunctAfter.Origin.IsNullOrEmpty();
+        !adjunctBefore.HasOrigin() || !adjunctAfter.Origin.IsNullOrEmpty();
 }

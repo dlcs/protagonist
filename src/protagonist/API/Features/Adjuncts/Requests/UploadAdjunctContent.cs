@@ -1,6 +1,5 @@
 using System.Data;
 using System.IO;
-using System.Text.Json;
 using API.Infrastructure.Requests;
 using DLCS.AWS.S3;
 using DLCS.AWS.S3.Models;
@@ -60,17 +59,8 @@ public class UploadAdjunctContentHandler(
         {
             return ModifyEntityResult<Adjunct>.Failure(
                 $"Cannot upload content for {dbAdjunct.Identifier()} as it is currently being ingested. " +
-                "Wait for ingest to complete. If ingest was not submitted, update the adjunct to resubmit it",
+                "Wait for ingest to complete before uploading again",
                 WriteResult.Conflict);
-        }
-
-        // Engine would fail ingest of invalid 'annotations' content, but checking here gives immediate feedback and
-        // avoids storing content that can't be used
-        if (dbAdjunct.IIIFLink == IIIFLinkType.Annotations && !IsValidJson(request.Content))
-        {
-            return ModifyEntityResult<Adjunct>.Failure(
-                $"Content for {dbAdjunct.Identifier()} must be valid UTF-8 JSON, without a byte-order mark, as its 'iiifLink' is 'annotations'",
-                WriteResult.BadRequest);
         }
 
         // Uploaded content is held by the DLCS so counts towards the customer's storage. Check it fits before storing
@@ -100,18 +90,20 @@ public class UploadAdjunctContentHandler(
 
         // Update via the same path as a PUT, so storage counts, ingestion and notifications are handled the same way.
         // Engine ingests from 'UploadedContent' in the same way as from an 'origin'
-        var incoming = dbAdjunct.Clone();
-        incoming.Origin = null;
-        incoming.ExternalId = null;
-        incoming.UploadedContent = originLocation.GetHttpUri().ToString();
-        incoming.SetFieldsForIngestion();
+        var uploadedContent = originLocation.GetHttpUri().ToString();
 
         AdjunctDocument processed;
         await using var transaction =
             await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         try
         {
-            processed = await adjunctUpsertService.HandleAdjunct(incoming, dbAdjunct, cancellationToken);
+            processed = await adjunctUpsertService.UpdateAdjunct(dbAdjunct, incoming =>
+            {
+                incoming.Origin = null;
+                incoming.ExternalId = null;
+                incoming.UploadedContent = uploadedContent;
+                incoming.SetFieldsForIngestion();
+            }, cancellationToken);
             await dbContext.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
@@ -150,27 +142,6 @@ public class UploadAdjunctContentHandler(
         {
             logger.LogError(ex, "Error clearing ingesting for {AdjunctIdentifier} after failing to queue ingest",
                 adjunct.Identifier());
-        }
-    }
-
-    /// <summary>
-    /// Check whether content is valid JSON that Orchestrator can parse when rewriting annotation ids.
-    /// </summary>
-    /// <remarks>
-    /// Deliberately uses the byte overload of <see cref="JsonDocument.Parse(ReadOnlyMemory{byte}, JsonDocumentOptions)"/>
-    /// as it rejects a UTF-8 byte-order mark, as Orchestrator does. The <see cref="Stream"/> overload strips a BOM so
-    /// would accept content that Orchestrator fails to parse.
-    /// </remarks>
-    private static bool IsValidJson(byte[] content)
-    {
-        try
-        {
-            using var _ = JsonDocument.Parse(content);
-            return true;
-        }
-        catch (JsonException)
-        {
-            return false;
         }
     }
 }

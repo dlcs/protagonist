@@ -423,7 +423,8 @@ public class FileChannelWorkerTests
     // Helpers
     
     private static AdjunctIngestionContext GetAdjunctIngestionContext(string assetId = "/1/2/something",
-        string adjunctId = "someAdjunct", string? origin = null, long? existingSize = null, bool existingOptimised = false)
+        string adjunctId = "someAdjunct", string? origin = "s3://origin-bucket/adjunct-key", long? existingSize = null,
+        bool existingOptimised = false)
     {
         var id = AssetId.FromString(assetId);
         var asset = new Asset
@@ -473,7 +474,7 @@ public class FileChannelWorkerTests
     public async Task IngestAdjunct_UploadedContent_RecordsSizeFromUploadLocation_WithoutSettingOrigin()
     {
         // Arrange - uploaded content has no 'origin', it is read from its 'UploadedContent' location
-        var context = GetAdjunctIngestionContext();
+        var context = GetAdjunctIngestionContext(origin: null);
         context.Adjunct.UploadedContent = "https://origin-bucket.s3.eu-west-1.amazonaws.com/1/2/something/adjuncts/someAdjunct";
         var uploadLocation = new RegionalisedObjectInBucket("origin-bucket", "1/2/something/adjuncts/someAdjunct",
             "eu-west-1");
@@ -489,8 +490,8 @@ public class FileChannelWorkerTests
         // Assert
         result.Should().Be(IngestResultStatus.Success);
         context.Adjunct.Size.Should().Be(1024L);
-        context.Adjunct.Optimised.Should().BeFalse("uploaded content is held by the DLCS, so counts towards storage");
-        context.StoredSizeDelta.Should().Be(1024L);
+        context.Adjunct.Optimised.Should().BeTrue("uploaded content is served from where it was uploaded");
+        context.StoredSizeDelta.Should().Be(1024L, "uploaded content is held by the DLCS, so counts towards storage");
         context.Adjunct.Origin.Should().BeNull("the upload location isn't saved as the 'origin'");
     }
 
@@ -520,13 +521,15 @@ public class FileChannelWorkerTests
     }
 
     [Theory]
-    [InlineData(false, 500L, 1024L - 500L)]
-    [InlineData(true, 500L, 1024L)]
+    [InlineData(false, 500L, 1024L - 500L)] // replaces content at a non-optimised origin
+    [InlineData(true, 500L, 1024L - 500L)] // replaces previously uploaded content
+    [InlineData(true, null, 1024L)] // replaces content at an optimised origin - API clears size as it didn't count
     public async Task IngestAdjunct_UploadedContent_StoredSizeDelta_AccountsForPreviousContent(bool previouslyOptimised,
-        long previousSize, long expectedDelta)
+        long? previousSize, long expectedDelta)
     {
-        // Arrange - previous content counted unless it was at a (customer's) optimised origin
-        var context = GetAdjunctIngestionContext(existingSize: previousSize, existingOptimised: previouslyOptimised);
+        // Arrange - previous content counted unless the API cleared its size
+        var context = GetAdjunctIngestionContext(origin: null, existingSize: previousSize,
+            existingOptimised: previouslyOptimised);
         context.Adjunct.UploadedContent =
             "https://origin-bucket.s3.eu-west-1.amazonaws.com/1/2/something/adjuncts/someAdjunct";
         var cos = new CustomerOriginStrategy { Strategy = OriginStrategyType.S3Ambient, Optimised = true };
@@ -539,7 +542,7 @@ public class FileChannelWorkerTests
         // Assert
         result.Should().Be(IngestResultStatus.Success);
         context.StoredSizeDelta.Should().Be(expectedDelta);
-        context.Adjunct.Optimised.Should().BeFalse();
+        context.Adjunct.Optimised.Should().BeTrue();
     }
 
     [Fact]

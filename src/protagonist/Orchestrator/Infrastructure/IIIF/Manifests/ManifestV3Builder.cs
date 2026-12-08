@@ -457,7 +457,7 @@ public class ManifestV3Builder : ManifestBuilderBase<Manifest>
             .Select(a => new AccessControlledItem(a.Id, a.Roles ?? []))
             .Concat(assets
                 .SelectMany(a => a.Adjuncts ?? [])
-                .Where(adj => adj.IsStoredByDlcs() && adj.GetDeliverableRoles().Count > 0)
+                .Where(adj => adj.IsHosted() && adj.GetDeliverableRoles().Count > 0)
                 .Select(adj =>
                     new AccessControlledItem(new DeliverableId(adj.AssetId, adj.Id), adj.GetDeliverableRoles())))
             .ToList();

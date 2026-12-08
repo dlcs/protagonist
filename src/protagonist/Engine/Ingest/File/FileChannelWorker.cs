@@ -71,10 +71,8 @@ public class FileChannelWorker(
         {
             if (customerOriginStrategy.Optimised)
             {
-                // The adjunct bytes remain in the (optimised) origin - Protagonist isn't copying them. A customer's own
-                // optimised origin doesn't count towards their stored-adjunct size, but uploaded content is held in
-                // the DLCS origin bucket so does (the API checked it against the storage policy on upload). We
-                // record the adjunct's size either way.
+                // The adjunct bytes remain in the (optimised) origin - Protagonist isn't copying them. We record the
+                // adjunct's size.
                 long? contentSize;
                 if (isAnnotation)
                 {
@@ -91,7 +89,7 @@ public class FileChannelWorker(
                     contentSize = await GetOptimisedAdjunctSize(ingestionContext, cancellationToken);
                 }
 
-                RecordAdjunctSizeChange(ingestionContext, contentSize, isOptimised: !adjunct.HasUploadedContent());
+                RecordAdjunctSizeChange(ingestionContext, contentSize, isOptimised: true);
                 return IngestResultStatus.Success;
             }
 
@@ -136,20 +134,22 @@ public class FileChannelWorker(
     /// the customer's stored-adjunct size totals (<see cref="AdjunctIngestionContext.StoredSizeDelta"/>).
     /// </summary>
     /// <remarks>
-    /// The delta is <c>newContribution - prevContribution</c>. Optimised adjuncts keep their bytes in the customer's
-    /// origin so contribute 0 regardless of size (<see cref="Adjunct.Optimised"/> records this, so uploaded content -
-    /// held by the DLCS - isn't flagged as optimised even though it's served from where it was uploaded); this correctly decrements when a hosted adjunct moves to an optimised origin,
-    /// and increments in the reverse direction. Must be called with the adjunct's <em>pre-ingest</em> DB values still
-    /// in place (i.e. before this method overwrites them).
+    /// <para>
+    /// The delta is <c>newContribution - prevContribution</c>, each being the adjunct's size if
+    /// <see cref="AdjunctX.CountsTowardStoredSize"/>, else 0. Must be called with the adjunct's <em>pre-ingest</em> DB
+    /// values still in place (i.e. before this method overwrites them).
+    /// </para>
+    /// <para>
+    /// Engine only records the new content's contribution. When the content source changes, the API settles the old
+    /// content's contribution, or sets <see cref="Adjunct.Size"/> to null so it contributes nothing here - see
+    /// <c>AdjunctUpsertService.HandleAdjunct</c>.
+    /// </para>
     /// </remarks>
     private void RecordAdjunctSizeChange(AdjunctIngestionContext context, long? newContentSize, bool isOptimised)
     {
         var adjunct = context.Adjunct;
 
-        var prevContribution = adjunct.Optimised ? 0 : (adjunct.Size ?? 0);
-        var newContribution = isOptimised ? 0 : (newContentSize ?? 0);
-
-        context.WithStoredSizeDelta(newContribution - prevContribution);
+        var prevContribution = adjunct.CountsTowardStoredSize() ? adjunct.Size ?? 0 : 0;
 
         if (newContentSize.HasValue)
         {
@@ -163,6 +163,9 @@ public class FileChannelWorker(
         }
 
         adjunct.Optimised = isOptimised;
+
+        var newContribution = adjunct.CountsTowardStoredSize() ? newContentSize ?? 0 : 0;
+        context.WithStoredSizeDelta(newContribution - prevContribution);
     }
 
     private async Task<(IngestResultStatus status, long? size)> ValidateAnnotationAtOrigin(

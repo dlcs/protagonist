@@ -96,7 +96,7 @@ public class ApiAssetRepository : IApiAssetRepository
                 logger.LogInformation("No ImageStorage record found when deleting asset {AssetId}", assetId);
             }
             
-            var hostedAdjuncts = asset.Adjuncts?.Where(a => a.IsStoredByDlcs()).ToList() ?? [];
+            var hostedAdjuncts = asset.Adjuncts?.Where(a => a.IsHosted()).ToList() ?? [];
             var hostedAdjunctCount = hostedAdjuncts.Count;
             // Optimised adjuncts count towards the adjunct count but not its size (their bytes stay in the origin)
             var hostedAdjunctSize = hostedAdjuncts.Sum(a => a.CountsTowardStoredSize() ? a.Size ?? 0 : 0);

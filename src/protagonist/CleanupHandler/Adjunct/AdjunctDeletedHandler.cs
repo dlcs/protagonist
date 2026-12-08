@@ -27,7 +27,7 @@ public class AdjunctDeletedHandler(
         using (LogContextHelpers.SetCorrelationId(message.MessageId))
         {
             // External adjuncts, or those without content, have nothing stored, so nothing to do
-            if (!adjunct.IsStoredByDlcs())
+            if (!adjunct.IsHosted())
             {
                 logger.LogDebug(
                     "Adjunct {Asset}/{Adjunct} does not have an origin or uploaded content, so no deletion required",

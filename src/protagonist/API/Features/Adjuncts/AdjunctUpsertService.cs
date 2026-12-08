@@ -27,6 +27,13 @@ public class AdjunctUpsertService(
     /// updates the tracked <paramref name="dbAdjunct"/> with values from <paramref name="adjunct"/>.
     /// Does not call SaveChanges — the caller is responsible for that.
     /// </summary>
+    /// <remarks>
+    /// Storage accounting is split between API and Engine. When the content source changes, this settles the old
+    /// content's contribution to the customer's storage (adjunct count, and stored size where
+    /// <see cref="AdjunctX.CountsTowardStoredSize"/>), or sets <see cref="Adjunct.Size"/> to null so Engine treats it
+    /// as contributing nothing. Engine then records the new content's size and stored-size change on ingest, from the
+    /// <see cref="Adjunct.Size"/> and <see cref="Adjunct.Optimised"/> left here.
+    /// </remarks>
     /// <param name="adjunct">Incoming adjunct with requested values.</param>
     /// <param name="dbAdjunct">Existing tracked entity, or null if this is a create.</param>
     /// <param name="cancellationToken">Current cancellation token</param>
@@ -36,13 +43,13 @@ public class AdjunctUpsertService(
     {
         logger.LogDebug("Processing adjunct {AdjunctIdentifier}", adjunct.Identifier());
         // Content from an 'origin', or uploaded content, is ingested by Engine
-        var requiresIngest = adjunct.IsHosted() || adjunct.HasUploadedContent();
+        var requiresIngest = adjunct.HasOrigin() || adjunct.HasUploadedContent();
         Adjunct? existingAdjunct = null;
 
         if (dbAdjunct != null)
         {
             existingAdjunct = dbAdjunct.Clone();
-            var wasStored = dbAdjunct.IsStoredByDlcs();
+            var wasStored = dbAdjunct.IsHosted();
 
             // Uploaded content is retained unless replaced by an 'origin', 'externalId' or newly uploaded content, so
             // that updating other fields doesn't lose it
@@ -66,8 +73,23 @@ public class AdjunctUpsertService(
                     await IncrementAdjunctCount(adjunct.AssetId.Customer, adjunct.AssetId.Space, cancellationToken);
                 }
 
-                // Otherwise already stored, so already counted. Size is retained as Engine calculates the stored size
-                // change from it
+                else if (!keepUploadedContent && dbAdjunct.HasUploadedContent() && !adjunct.HasUploadedContent())
+                {
+                    // Uploaded content replaced by an 'origin'. Engine only counts the previous size of non-optimised
+                    // origins, so settle the upload's contribution here (it stays counted as a stored adjunct)
+                    await storageRepository.DecrementAdjunctStorage(adjunct.AssetId, dbAdjunct.Size ?? 0, 0,
+                        cancellationToken);
+                    dbAdjunct.Size = null;
+                }
+                else if (dbAdjunct.HasOrigin() && dbAdjunct.Optimised && adjunct.HasUploadedContent())
+                {
+                    // Optimised origin replaced by uploaded content. The optimised origin's size never counted, but
+                    // Engine counts the previous size of uploaded content, so clear it
+                    dbAdjunct.Size = null;
+                }
+
+                // Otherwise already stored and counted in the same way. Size is retained as Engine calculates the
+                // stored size change from it
             }
             else if (!keepUploadedContent)
             {
@@ -135,6 +157,22 @@ public class AdjunctUpsertService(
         }
 
         return new AdjunctDocument(dbAdjunct, existingAdjunct, requiresIngest);
+    }
+
+    /// <summary>
+    /// Updates an existing adjunct via <see cref="HandleAdjunct"/>, with the incoming values being a copy of
+    /// <paramref name="dbAdjunct"/> with <paramref name="modify"/> applied.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="HandleAdjunct"/> compares the incoming adjunct with the tracked entity, so they must be different
+    /// objects: modifying <paramref name="dbAdjunct"/> directly would lose what changed.
+    /// </remarks>
+    public Task<AdjunctDocument> UpdateAdjunct(Adjunct dbAdjunct, Action<Adjunct> modify,
+        CancellationToken cancellationToken)
+    {
+        var incoming = dbAdjunct.Clone();
+        modify(incoming);
+        return HandleAdjunct(incoming, dbAdjunct, cancellationToken);
     }
 
     /// <summary>

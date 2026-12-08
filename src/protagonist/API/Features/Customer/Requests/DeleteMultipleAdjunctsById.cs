@@ -64,7 +64,7 @@ public class DeleteMultipleAdjunctsByIdHandler(
 
     private async Task DecrementStorageForHostedAdjuncts(List<Adjunct> adjuncts, CancellationToken cancellationToken)
     {
-        var grouped = adjuncts.Where(a => a.IsStoredByDlcs()).GroupBy(a => a.AssetId);
+        var grouped = adjuncts.Where(a => a.IsHosted()).GroupBy(a => a.AssetId);
         foreach (var group in grouped)
         {
             // Optimised adjuncts count towards the adjunct count but not its size (their bytes stay in the origin)

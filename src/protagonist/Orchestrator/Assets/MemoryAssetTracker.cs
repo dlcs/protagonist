@@ -176,10 +176,7 @@ public class MemoryAssetTracker(
         // assets uploaded to DLCS). Adjuncts without content (or external ones) have no origin at all
         var origin = adjunct.GetIngestOrigin();
         if (string.IsNullOrEmpty(origin)) origin = null;
-        var optimisedOrigin = adjunct.HasUploadedContent() ||
-                              (origin != null &&
-                               (await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin))
-                               .Optimised);
+        var optimisedOrigin = await IsAtOptimisedOrigin(assetId, adjunct, origin);
         var orchestrationAdjunct = new OrchestrationAdjunct
         {
             Id = adjunct.Id,
@@ -195,6 +192,24 @@ public class MemoryAssetTracker(
         return  orchestrationAdjunct;
     }
     
+    /// <summary>
+    /// Whether the adjunct's content can be served directly from <paramref name="origin"/>.
+    /// </summary>
+    /// <remarks>
+    /// Looked up from the origin strategy rather than <see cref="Adjunct.Optimised"/>, as that is only set once Engine
+    /// has ingested the adjunct, so may be out of date
+    /// </remarks>
+    private async Task<bool> IsAtOptimisedOrigin(AssetId assetId, Adjunct adjunct, string? origin)
+    {
+        // Uploaded content is in the DLCS origin bucket, which is always optimised
+        if (adjunct.HasUploadedContent()) return true;
+        if (origin == null) return false;
+
+        var customerOriginStrategy =
+            await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin);
+        return customerOriginStrategy.Optimised;
+    }
+
     private async Task<OrchestrationAsset> ConvertAssetToTrackedAsset(AssetId assetId, Asset asset)
     {
         OrchestrationAsset orchestrationAsset;

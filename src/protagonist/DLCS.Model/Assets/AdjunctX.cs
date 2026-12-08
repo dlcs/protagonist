@@ -3,19 +3,19 @@
 public static class AdjunctX
 {
     /// <summary>
-    /// Returns true if the adjunct is or will be hosted by DLCS from an 'origin' to ingest from.
+    /// Returns true if the adjunct has an 'origin' to ingest its content from.
     /// </summary>
     /// <remarks>
-    /// External adjuncts have no origin and are not ingested. Adjuncts with uploaded content are also stored by DLCS
-    /// but have no 'origin' - see <see cref="IsStoredByDlcs"/>.
+    /// External adjuncts have no origin and are not ingested. Adjuncts with uploaded content are also hosted by DLCS
+    /// but have no 'origin' - see <see cref="IsHosted"/>.
     /// </remarks>
-    public static bool IsHosted(this Adjunct adjunct) => !string.IsNullOrWhiteSpace(adjunct.Origin);
+    public static bool HasOrigin(this Adjunct adjunct) => !string.IsNullOrWhiteSpace(adjunct.Origin);
 
     /// <summary>
-    /// Returns true if DLCS holds the adjunct's content, either ingested from an 'origin' or uploaded directly. These
-    /// adjuncts count towards customer storage, are served by DLCS and are cleaned up when removed.
+    /// Returns true if the adjunct is or will be hosted by DLCS: it has an 'origin' to ingest from, or uploaded content.
+    /// External adjuncts, and adjuncts without content, are not hosted.
     /// </summary>
-    public static bool IsStoredByDlcs(this Adjunct adjunct) => adjunct.IsHosted() || adjunct.HasUploadedContent();
+    public static bool IsHosted(this Adjunct adjunct) => adjunct.HasOrigin() || adjunct.HasUploadedContent();
 
     /// <summary>
     /// Returns true if the adjunct's content was supplied directly to the API, rather than from an 'origin'.
@@ -23,7 +23,7 @@ public static class AdjunctX
     public static bool HasUploadedContent(this Adjunct adjunct) => !string.IsNullOrWhiteSpace(adjunct.UploadedContent);
 
     /// <summary>
-    /// Get the location to ingest and serve the adjunct's content from: its uploaded content, or else its 'origin'.
+    /// Get the location to ingest the adjunct's content from: its uploaded content, or else its 'origin'.
     /// </summary>
     /// <returns>Location of content, or null if the adjunct has none (e.g. external adjuncts)</returns>
     public static string? GetIngestOrigin(this Adjunct adjunct)
@@ -42,15 +42,16 @@ public static class AdjunctX
     /// 'origin' / 'externalId' - it does not indicate whether the adjunct has content, as content supplied directly
     /// (rather than ingested from an origin) leaves both empty - see <see cref="HasContent"/>.
     /// </remarks>
-    public static bool HasOriginOrExternalId(this Adjunct adjunct) => adjunct.IsHosted() || adjunct.ExternalId != null;
+    public static bool HasOriginOrExternalId(this Adjunct adjunct) => adjunct.HasOrigin() || adjunct.ExternalId != null;
 
     /// <summary>
     /// Returns true if the adjunct's bytes count towards a customer's stored-adjunct <em>size</em>.
     /// </summary>
     /// <remarks>
-    /// A hosted adjunct at an optimised origin keeps its bytes in the customer's origin, so Protagonist isn't storing
-    /// them - its size must not count towards storage totals. Uploaded content is likewise served from the DLCS origin
-    /// bucket, so is optimised once ingested. External adjuncts aren't hosted at all.
+    /// An adjunct at a customer's optimised origin keeps its bytes in that origin, so Protagonist isn't storing them -
+    /// its size must not count towards storage totals. Uploaded content is also optimised, as it is served from where
+    /// it was uploaded, but that is the DLCS origin bucket so it does count. External adjuncts aren't hosted at all.
     /// </remarks>
-    public static bool CountsTowardStoredSize(this Adjunct adjunct) => adjunct.IsStoredByDlcs() && !adjunct.Optimised;
+    public static bool CountsTowardStoredSize(this Adjunct adjunct)
+        => adjunct.HasUploadedContent() || (adjunct.HasOrigin() && !adjunct.Optimised);
 }

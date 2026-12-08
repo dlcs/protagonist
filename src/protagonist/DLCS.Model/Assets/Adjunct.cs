@@ -90,6 +90,9 @@ public class Adjunct : IDeliverable
     /// <summary>
     /// Whether this (hosted) adjunct's bytes live at an optimised origin.
     /// </summary>
+    /// <remarks>
+    /// Uploaded content is optimised, as it is served from where it was uploaded in the DLCS origin bucket.
+    /// </remarks>
     public bool Optimised { get; set; }
 
     /// <summary>
