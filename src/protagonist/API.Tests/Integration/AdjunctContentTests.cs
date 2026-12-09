@@ -197,29 +197,36 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task PostContent_Returns409_WhenAdjunctIngesting()
+    public async Task PostContent_UploadsAndQueuesIngest_WhenAdjunctIngesting()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await AddCustomerStorage(assetId);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, origin: "https://example.org/origin.jpg");
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", origin: "https://example.org/origin.txt");
         await dbContext.SaveChangesAsync();
         await dbContext.Adjuncts.Where(a => a.AssetId == assetId && a.Id == adjunctId)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Ingesting, true));
+        SetupSuccessfulIngestQueueing(assetId);
+        var content = Encoding.UTF8.GetBytes("mid-ingest");
 
         // Act
-        var response = await PostContent(assetId, adjunctId, Encoding.UTF8.GetBytes("mid-ingest"));
+        var response = await PostContent(assetId, adjunctId, content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
-        error.Detail.Should().Contain("currently being ingested");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "uploading mid-ingest is allowed, as for PUT");
+        await ShouldBeUploaded(assetId, adjunctId, content, "text/plain");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.Origin.Should().Be("https://example.org/origin.jpg", "adjunct was not updated");
-        dbAdjunct.UploadedContent.Should().BeNull();
-        await ShouldNotBeUploaded(assetId, adjunctId);
+        dbAdjunct.Origin.Should().BeNull();
+        dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
+        dbAdjunct.Ingesting.Should().BeTrue();
+
+        A.CallTo(() => IngestNotificationSender.SendIngestAdjunctRequest(
+            A<IReadOnlyList<DLCS.Model.Assets.Adjunct>>.That.Matches(a =>
+                a.Count == 1 && a[0].AssetId == assetId && a[0].Id == adjunctId),
+            A<CancellationToken>._)).MustHaveHappened();
     }
 
     [Fact]
@@ -246,7 +253,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         error.Detail.Should().Contain("failed submission for ingestion");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
-        dbAdjunct.Ingesting.Should().BeFalse("otherwise it would be stuck, as uploading again would give a 409");
+        dbAdjunct.Ingesting.Should().BeFalse("it will never be ingested, so shouldn't appear to be ingesting");
         dbAdjunct.Error.Should().Contain("failed submission for ingestion");
         dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
 

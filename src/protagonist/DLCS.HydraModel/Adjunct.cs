@@ -182,12 +182,7 @@ public class AdjunctClass : Class
                     new Status
                     {
                         StatusCode = 400,
-                        Description = "No content supplied, or content for an 'annotations' adjunct is not valid JSON"
-                    },
-                    new Status
-                    {
-                        StatusCode = 409,
-                        Description = "Adjunct is currently being ingested"
+                        Description = "No content supplied"
                     },
                     new Status
                     {

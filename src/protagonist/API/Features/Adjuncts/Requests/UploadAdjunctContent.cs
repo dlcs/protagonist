@@ -53,14 +53,13 @@ public class UploadAdjunctContentHandler(
                 WriteResult.NotFound);
         }
 
-        // Engine reads the adjunct, and its origin, when it processes the ingest request. Uploading content mid-ingest
-        // could replace the bytes Engine is reading, leaving the recorded size out of sync
+        // Uploading mid-ingest is allowed, as for PUT: rejecting it would leave an adjunct stuck as ingesting (e.g. if
+        // Engine never processes the request) needing manual intervention. Engine may briefly record values (e.g. size)
+        // for the content it was reading, but the re-ingest queued below corrects them
         if (dbAdjunct.Ingesting == true)
         {
-            return ModifyEntityResult<Adjunct>.Failure(
-                $"Cannot upload content for {dbAdjunct.Identifier()} as it is currently being ingested. " +
-                "Wait for ingest to complete before uploading again",
-                WriteResult.Conflict);
+            logger.LogWarning("Uploading content for {AdjunctIdentifier} while it is ingesting",
+                dbAdjunct.Identifier());
         }
 
         // Uploaded content is held by the DLCS so counts towards the customer's storage. Check it fits before storing
@@ -116,9 +115,9 @@ public class UploadAdjunctContentHandler(
 
         if (!await adjunctUpsertService.SendNotifications([processed], cancellationToken))
         {
-            // The adjunct was saved as ingesting, so would be stuck: uploading again would be rejected as mid-ingest,
-            // and a PUT without a content source keeps uploaded content without re-ingesting it. Clear it so the
-            // content can be POSTed again
+            // The adjunct was saved as ingesting, but never will be, as a PUT without a content source keeps uploaded
+            // content without re-ingesting it. Clear it and record the error, so it's clear the content needs POSTing
+            // again
             const string notQueuedError = "Content was stored but failed submission for ingestion";
             await MarkAsNotIngesting(processed.Processed, notQueuedError);
             return ModifyEntityResult<Adjunct>.Failure(
