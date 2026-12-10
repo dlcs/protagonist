@@ -51,7 +51,14 @@ public class AdjunctRequestHandler(
             logger.LogDebug("Request for {Path} adjunct not found", httpContext.Request.Path);
             return new StatusCodeResult(HttpStatusCode.NotFound);
         }
-        
+
+        if (orchestrationAdjunct.Origin == null)
+        {
+            // Nothing to serve: created without content (not yet supplied), or external so not hosted by DLCS
+            logger.LogDebug("Request for {Path} adjunct has no hosted content", httpContext.Request.Path);
+            return new StatusCodeResult(HttpStatusCode.NotFound);
+        }
+
         var proxyTarget = GetRequestedAdjunctLocation(adjunctRequest, orchestrationAdjunct);
         if (proxyTarget == null)
         {
