@@ -5,7 +5,17 @@ namespace DLCS.Model.Tests.Assets;
 
 public class AdjunctXTests
 {
-    private static Adjunct BuildAdjunct(string origin, bool optimised = false) => new()
+    private const string Uploaded = "https://origin.s3.eu-west-1.amazonaws.com/1/1/test-asset/adjuncts/test-adjunct";
+
+    [Theory]
+    [InlineData(null, "https://example.org/origin", "https://example.org/origin")]
+    [InlineData(Uploaded, null, Uploaded)]
+    [InlineData(null, null, null)]
+    public void GetIngestOrigin_PrefersUploadedContent(string? uploadedContent, string? origin, string? expected)
+        => BuildAdjunct(origin!, uploadedContent: uploadedContent).GetIngestOrigin().Should().Be(expected);
+
+    private static Adjunct BuildAdjunct(string origin, bool optimised = false, string? uploadedContent = null,
+        string? externalId = null) => new()
     {
         Id = "test-adjunct",
         AssetId = new AssetId(1, 1, "test-asset"),
@@ -14,21 +24,23 @@ public class AdjunctXTests
         Type = "Image",
         Origin = origin,
         Optimised = optimised,
+        UploadedContent = uploadedContent,
+        ExternalId = externalId == null ? null : new System.Uri(externalId),
     };
 
     [Fact]
-    public void IsHosted_ReturnsTrue_WhenOriginSet()
+    public void HasOrigin_ReturnsTrue_WhenOriginSet()
     {
-        BuildAdjunct("https://example.com/file.jpg").IsHosted().Should().BeTrue();
+        BuildAdjunct("https://example.com/file.jpg").HasOrigin().Should().BeTrue();
     }
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData(" ")]
-    public void IsHosted_ReturnsFalse_WhenOriginNullOrEmpty(string origin)
+    public void HasOrigin_ReturnsFalse_WhenOriginNullOrEmpty(string origin)
     {
-        BuildAdjunct(origin).IsHosted().Should().BeFalse();
+        BuildAdjunct(origin).HasOrigin().Should().BeFalse();
     }
     
     [Fact]
@@ -51,5 +63,38 @@ public class AdjunctXTests
     {
         // This isn't a possible real-world scenario
         BuildAdjunct(origin, true).CountsTowardStoredSize().Should().BeFalse();
+    }
+
+    [Fact]
+    public void UploadedContent_IsHosted_ButHasNoOrigin()
+    {
+        var adjunct = BuildAdjunct(null, uploadedContent: Uploaded);
+
+        adjunct.HasOrigin().Should().BeFalse("there is no 'origin' to ingest from");
+        adjunct.IsHosted().Should().BeTrue();
+        adjunct.HasContent().Should().BeTrue();
+        adjunct.HasOriginOrExternalId().Should().BeFalse();
+        adjunct.HasUploadedContent().Should().BeTrue();
+        adjunct.GetIngestOrigin().Should().Be(Uploaded);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CountsTowardStoredSize_UploadedContent_AlwaysCounts(bool optimised)
+    {
+        BuildAdjunct(null, optimised, uploadedContent: Uploaded).CountsTowardStoredSize().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("https://example.com/file.jpg", null, true, true)]
+    [InlineData(null, "https://example.com/external.jpg", false, true)]
+    [InlineData(null, null, false, false)]
+    public void IsHosted_And_HasContent(string? origin, string? externalId, bool stored, bool hasContent)
+    {
+        var adjunct = BuildAdjunct(origin, externalId: externalId);
+
+        adjunct.IsHosted().Should().Be(stored);
+        adjunct.HasContent().Should().Be(hasContent);
     }
 }

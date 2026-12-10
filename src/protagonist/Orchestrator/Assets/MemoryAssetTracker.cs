@@ -99,6 +99,12 @@ public class MemoryAssetTracker(
 
             if (orchestrationAdjunct != null)
             {
+                if (orchestrationAdjunct.Origin == null)
+                {
+                    // No content yet (or external) - cache briefly, so content uploaded later is served promptly
+                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(cacheSettings.GetTtl(CacheDuration.Short));
+                }
+
                 return orchestrationAdjunct;
             }
 
@@ -166,8 +172,11 @@ public class MemoryAssetTracker(
 
     private async Task<OrchestrationAdjunct> ConvertAdjunctToTrackedAdjunct(AssetId assetId, Adjunct adjunct)
     {
-        var origin = adjunct.Origin.ThrowIfNullOrEmpty(nameof(adjunct.Origin));
-        var cos = await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin);
+        // Uploaded content has no 'origin', it is served from where it was uploaded in the DLCS origin bucket (as for
+        // assets uploaded to DLCS). Adjuncts without content (or external ones) have no origin at all
+        var origin = adjunct.GetIngestOrigin();
+        if (string.IsNullOrEmpty(origin)) origin = null;
+        var optimisedOrigin = await IsAtOptimisedOrigin(assetId, adjunct, origin);
         var orchestrationAdjunct = new OrchestrationAdjunct
         {
             Id = adjunct.Id,
@@ -175,7 +184,7 @@ public class MemoryAssetTracker(
             Origin = origin,
             IIIFLink = adjunct.IIIFLink,
             MediaType = new StringValues(adjunct.MediaType),
-            OptimisedOrigin = cos.Optimised,
+            OptimisedOrigin = optimisedOrigin,
             Roles = adjunct.GetDeliverableRoles(),
             Metadata = GetMetadataIfRequired(adjunct.Asset!),
         };
@@ -183,6 +192,24 @@ public class MemoryAssetTracker(
         return  orchestrationAdjunct;
     }
     
+    /// <summary>
+    /// Whether the adjunct's content can be served directly from <paramref name="origin"/>.
+    /// </summary>
+    /// <remarks>
+    /// Looked up from the origin strategy rather than <see cref="Adjunct.Optimised"/>, as that is only set once Engine
+    /// has ingested the adjunct, so may be out of date
+    /// </remarks>
+    private async Task<bool> IsAtOptimisedOrigin(AssetId assetId, Adjunct adjunct, string? origin)
+    {
+        // Uploaded content is in the DLCS origin bucket, which is always optimised
+        if (adjunct.HasUploadedContent()) return true;
+        if (origin == null) return false;
+
+        var customerOriginStrategy =
+            await customerOriginStrategyRepository.GetCustomerOriginStrategy(assetId, origin);
+        return customerOriginStrategy.Optimised;
+    }
+
     private async Task<OrchestrationAsset> ConvertAssetToTrackedAsset(AssetId assetId, Asset asset)
     {
         OrchestrationAsset orchestrationAsset;

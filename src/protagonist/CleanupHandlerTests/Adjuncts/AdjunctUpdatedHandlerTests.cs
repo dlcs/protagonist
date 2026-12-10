@@ -7,6 +7,7 @@ using DLCS.AWS.S3;
 using DLCS.AWS.S3.Models;
 using DLCS.AWS.Settings;
 using DLCS.AWS.SQS;
+using DLCS.Core.Types;
 using DLCS.Model.Assets;
 using DLCS.Model.Messaging;
 using DLCS.Repository;
@@ -26,6 +27,7 @@ public class AdjunctUpdatedHandlerTests
     private readonly DlcsContext dbContext;
     private readonly IAdjunctBucketOperations adjunctBucketOperations;
     private readonly IBucketWriter bucketWriter;
+    private readonly S3StorageKeyGenerator storageKeyGenerator;
     private readonly JsonSerializerOptions settings = new(JsonSerializerDefaults.Web)
     {
         ReferenceHandler = ReferenceHandler.IgnoreCycles
@@ -49,7 +51,7 @@ public class AdjunctUpdatedHandlerTests
         };
         
         bucketWriter = A.Fake<IBucketWriter>();
-        var storageKeyGenerator = new S3StorageKeyGenerator(Options.Create(handlerSettings.AWS));
+        storageKeyGenerator = new S3StorageKeyGenerator(Options.Create(handlerSettings.AWS));
         
         adjunctBucketOperations = new AdjunctBucketOperations(new NullLogger<AdjunctBucketOperations>(), storageKeyGenerator, bucketWriter);
     }
@@ -357,4 +359,133 @@ public class AdjunctUpdatedHandlerTests
         response.Should().BeTrue();
         A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustNotHaveHappened();
     }
+
+    [Theory]
+    [InlineData("external")]
+    [InlineData("origin")]
+    public async Task Handle_DeletesUploadedContent_IfReplacedByOriginOrExternalId(string after)
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: $"_uploaded_to_{after}");
+        var adjunctId = "someAdjunct";
+        var asset = await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId,
+                externalId: after == "external" ? "https://some.external.id" : null,
+                origin: after == "origin" ? "https://some.origin" : null);
+        await dbContext.SaveChangesAsync();
+
+        var cleanupRequest = new DeliverableUpdatedNotification<Adjunct>
+        {
+            DeliverableBeforeUpdate = new Adjunct
+            {
+                Id = adjunctId,
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "a-type",
+                AssetId = assetId,
+                UploadedContent = UploadedAt(assetId, adjunctId),
+                Optimised = true,
+            },
+            DeliverableAfterUpdate = asset.Entity.Adjuncts!.First()
+        };
+
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(JsonSerializer.Serialize(cleanupRequest, settings))!.AsObject()
+        };
+
+        // Act
+        var response = await GetSut().HandleMessage(queueMessage);
+
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Length == 1 && o[0].Bucket == LocalStackFixture.OriginBucketName &&
+                o[0].Key == $"{assetId}/adjuncts/{adjunctId}")))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task Handle_DoesNotDeleteUploadedContent_IfStillUploaded()
+    {
+        // Arrange - e.g. content uploaded again, or other fields updated
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = "someAdjunct";
+        var asset = await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, uploadedContent: UploadedAt(assetId, adjunctId));
+        await dbContext.SaveChangesAsync();
+
+        var cleanupRequest = new DeliverableUpdatedNotification<Adjunct>
+        {
+            DeliverableBeforeUpdate = new Adjunct
+            {
+                Id = adjunctId,
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "a-type",
+                AssetId = assetId,
+                UploadedContent = UploadedAt(assetId, adjunctId),
+                Optimised = true,
+            },
+            DeliverableAfterUpdate = asset.Entity.Adjuncts!.First()
+        };
+
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(JsonSerializer.Serialize(cleanupRequest, settings))!.AsObject()
+        };
+
+        // Act
+        var response = await GetSut().HandleMessage(queueMessage);
+
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Handle_DeletesStoredCopyOnly_IfOriginReplacedByUploadedContent()
+    {
+        // Arrange - uploaded content is served from the origin bucket, so the stored copy of the old origin isn't used
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = "someAdjunct";
+        var asset = await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, uploadedContent: UploadedAt(assetId, adjunctId));
+        await dbContext.SaveChangesAsync();
+
+        var cleanupRequest = new DeliverableUpdatedNotification<Adjunct>
+        {
+            DeliverableBeforeUpdate = new Adjunct
+            {
+                Id = adjunctId,
+                MediaType = "a-mediaType",
+                IIIFLink = IIIFLinkType.SeeAlso,
+                Type = "a-type",
+                AssetId = assetId,
+                Origin = "https://some.origin",
+            },
+            DeliverableAfterUpdate = asset.Entity.Adjuncts!.First()
+        };
+
+        var queueMessage = new QueueMessage
+        {
+            Body = JsonNode.Parse(JsonSerializer.Serialize(cleanupRequest, settings))!.AsObject()
+        };
+
+        // Act
+        var response = await GetSut().HandleMessage(queueMessage);
+
+        // Assert
+        response.Should().BeTrue();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Length == 1 && o[0].Bucket == LocalStackFixture.StorageBucketName &&
+                o[0].Key == $"{assetId}/adjuncts/{adjunctId}")))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => bucketWriter.DeleteFromBucket(A<ObjectInBucket[]>.That.Matches(o =>
+                o.Any(i => i.Bucket == LocalStackFixture.OriginBucketName))))
+            .MustNotHaveHappened();
+    }
+
+    private static string UploadedAt(AssetId assetId, string adjunctId)
+        => $"https://{LocalStackFixture.OriginBucketName}.s3.eu-west-1.amazonaws.com/{assetId}/adjuncts/{adjunctId}";
 }

@@ -1,5 +1,6 @@
 ﻿using CleanupHandler.Infrastructure;
 using DLCS.AWS.SQS;
+using DLCS.Model.Assets;
 using DLCS.Repository;
 using DLCS.Repository.Adjuncts;
 using DLCS.Web.Logging;
@@ -25,10 +26,11 @@ public class AdjunctDeletedHandler(
         var adjunct = request.Deliverable!;
         using (LogContextHelpers.SetCorrelationId(message.MessageId))
         {
-            // This means it's not a hosted asset, so nothing to do
-            if (request.Deliverable!.Origin == null)
+            // External adjuncts, or those without content, have nothing stored, so nothing to do
+            if (!adjunct.IsHosted())
             {
-                logger.LogDebug("Adjunct {Asset}/{Adjunct} does not have an origin, so no deletion required",
+                logger.LogDebug(
+                    "Adjunct {Asset}/{Adjunct} does not have an origin or uploaded content, so no deletion required",
                     adjunct.AssetId, adjunct.Id);
                 return true;
             }
@@ -41,7 +43,8 @@ public class AdjunctDeletedHandler(
                 return true;
             }
 
-            await adjunctBucketOperations.DeleteFromOriginBucket(adjunct, settings);
+            await adjunctBucketOperations.DeleteFromStorageBucket(adjunct, settings);
+            await adjunctBucketOperations.DeleteUploadedContent(adjunct, settings);
         }
 
         return true;

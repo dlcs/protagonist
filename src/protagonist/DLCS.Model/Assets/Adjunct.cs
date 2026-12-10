@@ -90,8 +90,18 @@ public class Adjunct : IDeliverable
     /// <summary>
     /// Whether this (hosted) adjunct's bytes live at an optimised origin.
     /// </summary>
+    /// <remarks>
+    /// Uploaded content is optimised, as it is served from where it was uploaded in the DLCS origin bucket.
+    /// </remarks>
     public bool Optimised { get; set; }
-    
+
+    /// <summary>
+    /// Location of content supplied directly to the API (POSTed to '/content'), rather than ingested from an 'origin'.
+    /// This is in the DLCS origin bucket, and the content is ingested and served from there. 'origin' and 'externalId'
+    /// are empty when this is set.
+    /// </summary>
+    public string? UploadedContent { get; set; }
+
     /// <summary>
     /// The reason why this adjunct exists.
     /// </summary>

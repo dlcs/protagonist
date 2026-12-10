@@ -22,6 +22,7 @@ The DLCS uses a number of S3 keys in various buckets to store assets. These gene
 | Thumbnail Root     | `"{ThumbsBucket}/{storage-key}/"`                                         | `dlcs-thumbs/1/2/foo/`                                 | Root key where thumbnails will reside                                                             |
 | Output Location    | `"{OutputBucket}/{storage-key}/"`                                         | `dlcs-output/1/2/foo/`                                 | Root key where DLCS 'output' is stored (e.g. projected NQ to PDF or Zip)                          |
 | Origin Location    | `"{OriginBucket}/{storage-key}"`                                          | `dlcs-origin/1/2/foo`                                  | Location where directly uploaded bytes are stored                                                 |
+| Adjunct Origin     | `"{OriginBucket}/{storage-key}/adjuncts/{adjunct-id}"`                    | `dlcs-origin/1/2/foo/adjuncts/bar`                     | Location where content POSTed to an adjunct's `/content` is stored                                |
 
 ## Timebased
 

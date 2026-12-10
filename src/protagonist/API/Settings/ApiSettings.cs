@@ -45,6 +45,14 @@ public class ApiSettings
     public int MaxImageListSize { get; set; } = 500;
 
     /// <summary>
+    /// The maximum size, in bytes, of binary content that can be POSTed to an adjunct's '/content' endpoint
+    /// </summary>
+    /// <remarks>
+    /// Kestrel's MaxRequestBodySize (100 MB) applies first, so this has no effect if set higher than that
+    /// </remarks>
+    public long MaxAdjunctContentSizeBytes { get; set; } = 5 * 1024 * 1024;
+
+    /// <summary>
     /// Whether legacy support is enabled by default
     /// </summary>
     public bool DefaultLegacySupport { get; set; }
