@@ -422,6 +422,49 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [Theory]
+    [InlineData(IIIFLinkType.SeeAlso)]
+    [InlineData(IIIFLinkType.Annotations)]
+    public async Task Get_AdjunctWithoutContent_Returns404(IIIFLinkType iiifLinkType)
+    {
+        // Arrange
+        var id = AssetIdGenerator.GetAssetId(assetPostfix: iiifLinkType.ToString());
+        const string adjunctId = nameof(Get_AdjunctWithoutContent_Returns404);
+
+        await dbContext.Images
+            .AddTestAsset(id, mediaType: "text/plain", origin: $"{stubAddress}/testfile",
+                imageDeliveryChannels: deliveryChannelsForFile)
+            .WithTestAdjunct(adjunctId, mediaType: "application/json", iiifLinkType: iiifLinkType,
+                withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Get_ExternalAdjunct_Returns404()
+    {
+        // Arrange
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_ExternalAdjunct_Returns404);
+
+        await dbContext.Images
+            .AddTestAsset(id, mediaType: "text/plain", origin: $"{stubAddress}/testfile",
+                imageDeliveryChannels: deliveryChannelsForFile)
+            .WithTestAdjunct(adjunctId, externalId: "https://example.org/external/adjunct");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     [Fact]
     public async Task Get_RequiresAuth_Returns401_IfNoCookie()
     {
