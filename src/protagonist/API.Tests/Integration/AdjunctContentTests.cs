@@ -683,6 +683,210 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         error.Detail.Should().Contain("Adjunct id 'content' is reserved");
     }
 
+    [Fact]
+    public async Task GetContent_Returns200_WithUploadedContent()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        var content = Encoding.UTF8.GetBytes("uploaded content");
+        await PutInBucket(LocalStackFixture.OriginBucketName, UploadKey(assetId, adjunctId), content);
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId));
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        await ShouldHaveContent(response, content, "text/plain");
+    }
+
+    [Fact]
+    public async Task GetContent_Returns200_WithIngestedContent_WhenOriginNotOptimised()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        var content = Encoding.UTF8.GetBytes("ingested content");
+        await PutInBucket(LocalStackFixture.StorageBucketName, StoredKey(assetId, adjunctId), content);
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", origin: "https://example.org/adjunct.txt");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        await ShouldHaveContent(response, content, "text/plain");
+    }
+
+    [Fact]
+    public async Task GetContent_Returns200_WithContentFromOrigin_WhenOriginOptimised()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        var content = Encoding.UTF8.GetBytes("optimised content");
+        var key = $"optimised/{assetId}/{adjunctId}";
+        await PutInBucket(LocalStackFixture.OriginBucketName, key, content);
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", optimised: true,
+                origin: $"https://{LocalStackFixture.OriginBucketName}.s3.eu-west-1.amazonaws.com/{key}");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        await ShouldHaveContent(response, content, "text/plain");
+    }
+
+    [Fact]
+    public async Task GetContent_Returns200_IgnoringAccessControl()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        var content = Encoding.UTF8.GetBytes("restricted content");
+        await PutInBucket(LocalStackFixture.OriginBucketName, UploadKey(assetId, adjunctId), content);
+        await dbContext.Images.AddTestAsset(assetId, roles: "https://example.org/roles/restricted")
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId));
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        await ShouldHaveContent(response, content, "text/plain");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetContent_ContentLinkOnAdjunct_ResolvesToContent(bool hasContent)
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        var content = Encoding.UTF8.GetBytes("linked content");
+        if (hasContent)
+        {
+            await PutInBucket(LocalStackFixture.OriginBucketName, UploadKey(assetId, adjunctId), content);
+        }
+
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", withoutContentSource: !hasContent,
+                uploadedContent: hasContent ? UploadedAt(assetId, adjunctId) : null);
+        await dbContext.SaveChangesAsync();
+
+        var adjunctResponse = await httpClient.AsCustomer(assetId.Customer)
+            .GetAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}");
+        var adjunct = await adjunctResponse.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.Content.Should().NotBeNull("the content link is output for any adjunct that isn't external");
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer).GetAsync(adjunct.Content);
+
+        // Assert
+        if (hasContent)
+        {
+            await ShouldHaveContent(response, content, "text/plain");
+        }
+        else
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, "no content has been supplied yet");
+        }
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenAdjunctExternal()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, externalId: "https://example.org/external.txt");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenAdjunctHasNoContent()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenContentNotIngestedYet()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, origin: "https://example.org/adjunct.txt");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenAdjunctNotFound()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, "not-found");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private Task<HttpResponseMessage> GetContent(AssetId assetId, string adjunctId)
+        => httpClient.AsCustomer(assetId.Customer)
+            .GetAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content");
+
+    private Task PutInBucket(string bucket, string key, byte[] content)
+        => amazonS3.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = bucket,
+            Key = key,
+            InputStream = new MemoryStream(content),
+        });
+
+    private static async Task ShouldHaveContent(HttpResponseMessage response, byte[] expected, string contentType)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.Should().Be(contentType, "adjunct mediaType is used");
+        response.Content.Headers.ContentLength.Should().Be(expected.Length);
+        (await response.Content.ReadAsByteArrayAsync()).Should().BeEquivalentTo(expected);
+    }
+
+    private static string StoredKey(AssetId assetId, string adjunctId) => $"{assetId}/adjuncts/{adjunctId}";
+
     private Task<HttpResponseMessage> PostContent(AssetId assetId, string adjunctId, byte[] content)
     {
         var byteContent = new ByteArrayContent(content);

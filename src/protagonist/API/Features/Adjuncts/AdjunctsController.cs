@@ -108,6 +108,45 @@ public class AdjunctsController(
     }
 
     /// <summary>
+    /// Get the binary content hosted by the platform for an adjunct. This is the same content as the adjunct's
+    /// 'publicId', but requires API credentials rather than any access control that applies to the 'publicId'.
+    /// </summary>
+    /// <remarks>
+    /// Sample request:
+    ///
+    ///     GET: /customers/1/spaces/1/images/my-image/adjuncts/my-adjunct/content
+    /// </remarks>
+    /// <returns>
+    /// The adjunct's content, with its mediaType as Content-Type. 404 if the adjunct has no hosted content - it is
+    /// external, has had no content supplied, or its content has not been ingested yet.
+    /// </returns>
+    [HttpGet("{adjunctId}/content")]
+    [ProducesResponseType(200)]
+    [ProducesResponseType(404, Type = typeof(Error))]
+    public async Task<IActionResult> GetAdjunctContent(int customerId, int spaceId, string imageId, string adjunctId,
+        CancellationToken cancellationToken = default)
+    {
+        var assetId = new AssetId(customerId, spaceId, imageId);
+        var getAdjunctContent = new GetAdjunctContent(assetId, adjunctId);
+
+        return await HandleFetch(
+            getAdjunctContent,
+            ContentResult,
+            assetId.ToString(),
+            errorTitle: "Get adjunct content failed",
+            cancellationToken: cancellationToken
+        );
+
+        // Stream directly from storage to the response, rather than buffering content in memory. The S3 stream isn't
+        // seekable so FileStreamResult can't set Content-Length itself
+        IActionResult ContentResult(AdjunctContent adjunctContent)
+        {
+            Response.ContentLength = adjunctContent.ContentLength;
+            return File(adjunctContent.Content, adjunctContent.MediaType);
+        }
+    }
+
+    /// <summary>
     /// Supply binary content for an existing adjunct.
     /// </summary>
     /// <remarks>

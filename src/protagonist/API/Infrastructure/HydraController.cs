@@ -206,6 +206,29 @@ public abstract class HydraController : Controller
     }
 
     /// <summary>
+    /// Handle a GET request whose response isn't a Hydra representation (e.g. binary content) - this takes a IRequest
+    /// which returns a FetchEntityResult{T}. The request is sent and, on success, <paramref name="resultBuilder"/>
+    /// creates the result. Failures are transformed to a Hydra error, as for other GET requests.
+    /// </summary>
+    /// <param name="request">IRequest to fetch data</param>
+    /// <param name="resultBuilder">Delegate to create the result from the returned entity</param>
+    /// <param name="instance">The value for <see cref="Error.Instance" />.</param>
+    /// <param name="errorTitle">The value for <see cref="Error.Title" />.</param>
+    /// <param name="cancellationToken">Current cancellation token</param>
+    /// <typeparam name="T">Type of entity being fetched</typeparam>
+    protected async Task<IActionResult> HandleFetch<T>(
+        IRequest<FetchEntityResult<T>> request,
+        Func<T, IActionResult> resultBuilder,
+        string? instance = null,
+        string? errorTitle = "Fetch failed",
+        CancellationToken cancellationToken = default)
+        where T : class
+    {
+        var result = await Mediator.Send(request, cancellationToken);
+        return this.FetchResultToActionResult(result, instance, errorTitle, resultBuilder);
+    }
+
+    /// <summary>
     /// Handle a GET request that returns a page of assets.
     /// This takes a IRequest which returns a FetchEntityResult{PageOf{T}} and inherits from IPagedRequest
     /// Prior to making request the Page and PageSize properties are set from query parameters.
