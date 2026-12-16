@@ -8,6 +8,7 @@ using DLCS.Core.Streams;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using DLCS.Web.Auth;
 using Microsoft.Extensions.Logging;
 using Orchestrator.Infrastructure.IdRewriter;
 using Orchestrator.Infrastructure.ReverseProxy;
@@ -36,7 +37,8 @@ public static class AdjunctRouteHandlers
     }
     
     /// <summary>
-    /// Add endpoint mappings for /adjuncts/ paths
+    /// Add endpoint mappings for /adjuncts/ paths, and the signed /adjuncts-content/ paths that API redirects requests
+    /// for an adjunct's '/content' to
     /// </summary>
     /// <param name="endpoints">Current <see cref="IEndpointRouteBuilder"/> object.</param>
     public static void MapAdjunctHandling(this IEndpointRouteBuilder endpoints)
@@ -51,6 +53,13 @@ public static class AdjunctRouteHandlers
             var proxyResponse = await requestHandler.HandleRequest(httpContext);
             await ProcessResponse(logger, httpContext, forwarder, bucketReader, proxyResponse);
         });
+        endpoints.Map($"/{AdjunctContentSigner.RoutePrefix}/{{customer}}/{{space}}/{{assetId}}/{{adjunctId}}",
+            async httpContext =>
+            {
+                logger.LogDebug("Handling signed request '{Path}'", httpContext.Request.Path);
+                var proxyResponse = await requestHandler.HandleRequest(httpContext, signedRoute: true);
+                await ProcessResponse(logger, httpContext, forwarder, bucketReader, proxyResponse);
+            });
     }
 
     private static async Task ProcessResponse(ILogger logger, HttpContext httpContext, IHttpForwarder forwarder,

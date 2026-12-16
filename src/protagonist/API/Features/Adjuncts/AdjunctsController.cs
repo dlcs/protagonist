@@ -108,8 +108,10 @@ public class AdjunctsController(
     }
 
     /// <summary>
-    /// Get the binary content hosted by the platform for an adjunct. This is the same content as the adjunct's
-    /// 'publicId', but requires API credentials rather than any access control that applies to the 'publicId'.
+    /// Get the binary content hosted by the platform for an adjunct. If AdjunctContentSigning:Enabled this redirects
+    /// to a short-lived, signed Orchestrator URL that serves the same content as the adjunct's 'publicId', without
+    /// applying the access control that otherwise applies, as API credentials have been supplied. Otherwise this
+    /// redirects to the adjunct's 'publicId', which is subject to access control.
     /// </summary>
     /// <remarks>
     /// Sample request:
@@ -117,11 +119,11 @@ public class AdjunctsController(
     ///     GET: /customers/1/spaces/1/images/my-image/adjuncts/my-adjunct/content
     /// </remarks>
     /// <returns>
-    /// The adjunct's content, with its mediaType as Content-Type. 404 if the adjunct has no hosted content - it is
-    /// external, has had no content supplied, or its content has not been ingested yet.
+    /// 302 to the adjunct's content. 404 if the adjunct has no hosted content - it is external or has had no content
+    /// supplied. Content that has not been ingested yet is 404 from the redirect location.
     /// </returns>
     [HttpGet("{adjunctId}/content")]
-    [ProducesResponseType(200)]
+    [ProducesResponseType(302)]
     [ProducesResponseType(404, Type = typeof(Error))]
     public async Task<IActionResult> GetAdjunctContent(int customerId, int spaceId, string imageId, string adjunctId,
         CancellationToken cancellationToken = default)
@@ -131,18 +133,17 @@ public class AdjunctsController(
 
         return await HandleFetch(
             getAdjunctContent,
-            ContentResult,
+            RedirectToContent,
             assetId.ToString(),
             errorTitle: "Get adjunct content failed",
             cancellationToken: cancellationToken
         );
 
-        // Stream directly from storage to the response, rather than buffering content in memory. The S3 stream isn't
-        // seekable so FileStreamResult can't set Content-Length itself
-        IActionResult ContentResult(AdjunctContent adjunctContent)
+        // The location may be signed and only valid briefly, so the redirect mustn't be cached
+        IActionResult RedirectToContent(AdjunctContentLocation location)
         {
-            Response.ContentLength = adjunctContent.ContentLength;
-            return File(adjunctContent.Content, adjunctContent.MediaType);
+            Response.Headers.CacheControl = "no-store";
+            return Redirect(location.Url);
         }
     }
 

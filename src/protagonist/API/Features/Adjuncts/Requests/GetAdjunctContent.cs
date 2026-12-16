@@ -1,23 +1,27 @@
-using System.IO;
+using API.Converters;
 using API.Infrastructure.Requests;
-using DLCS.AWS.S3;
-using DLCS.AWS.S3.Models;
-using DLCS.Core.Streams;
+using API.Settings;
 using DLCS.Core.Types;
 using DLCS.Model.Assets;
 using DLCS.Repository;
 using DLCS.Repository.Adjuncts;
+using DLCS.Web.Auth;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace API.Features.Adjuncts.Requests;
 
 /// <summary>
-/// Get the binary content the platform hosts for an adjunct. This is the same content as the adjunct's 'publicId' but
-/// is not subject to any access control, as it is only available with API credentials.
+/// Get where the binary content the platform hosts for an adjunct can be fetched from.
 /// </summary>
-public class GetAdjunctContent(AssetId assetId, string adjunctId) : IRequest<FetchEntityResult<AdjunctContent>>
+/// <remarks>
+/// If AdjunctContentSigning:Enabled, this is a signed Orchestrator URL that serves the same content as the adjunct's
+/// 'publicId', without applying any access control, as the caller has API credentials. Otherwise it is the adjunct's
+/// 'publicId', subject to any access control implied by the asset's roles.
+/// </remarks>
+public class GetAdjunctContent(AssetId assetId, string adjunctId) : IRequest<FetchEntityResult<AdjunctContentLocation>>
 {
     public AssetId AssetId { get; } = assetId;
 
@@ -25,21 +29,19 @@ public class GetAdjunctContent(AssetId assetId, string adjunctId) : IRequest<Fet
 }
 
 /// <summary>
-/// Hosted content for an adjunct
+/// Location of hosted content for an adjunct
 /// </summary>
-/// <param name="Content">Stream of content, to be streamed to the response rather than buffered</param>
-/// <param name="MediaType">The adjunct's mediaType</param>
-/// <param name="ContentLength">Length of content in bytes, if known</param>
-public record AdjunctContent(Stream Content, string MediaType, long? ContentLength);
+/// <param name="Url">URL that Orchestrator serves the content at</param>
+public record AdjunctContentLocation(string Url);
 
 public class GetAdjunctContentHandler(
     DlcsContext dbContext,
-    IBucketReader bucketReader,
-    IStorageKeyGenerator storageKeyGenerator,
+    AdjunctContentSigner contentSigner,
+    IOptions<ApiSettings> apiSettings,
     ILogger<GetAdjunctContentHandler> logger)
-    : IRequestHandler<GetAdjunctContent, FetchEntityResult<AdjunctContent>>
+    : IRequestHandler<GetAdjunctContent, FetchEntityResult<AdjunctContentLocation>>
 {
-    public async Task<FetchEntityResult<AdjunctContent>> Handle(GetAdjunctContent request,
+    public async Task<FetchEntityResult<AdjunctContentLocation>> Handle(GetAdjunctContent request,
         CancellationToken cancellationToken)
     {
         var adjunct = await dbContext.Adjuncts.AsNoTracking()
@@ -48,72 +50,35 @@ public class GetAdjunctContentHandler(
 
         if (adjunct == null)
         {
-            return FetchEntityResult<AdjunctContent>.NotFound(
+            return FetchEntityResult<AdjunctContentLocation>.NotFound(
                 $"Couldn't find an adjunct with the id {request.AdjunctId} for asset {request.AssetId}");
         }
 
         // External adjuncts' content is at their 'externalId', and those created without content have none yet
         if (!adjunct.IsHosted())
         {
-            return FetchEntityResult<AdjunctContent>.NotFound($"{adjunct.Identifier()} has no hosted content");
+            return FetchEntityResult<AdjunctContentLocation>.NotFound($"{adjunct.Identifier()} has no hosted content");
         }
 
-        var location = GetContentLocation(adjunct);
-        if (location == null)
+        var resourceRoot = apiSettings.Value.DLCS.ResourceRoot.ToString();
+        if (!apiSettings.Value.AdjunctContentSigning.Enabled)
         {
-            return FetchEntityResult<AdjunctContent>.Failure($"Unable to find content location for {adjunct.Identifier()}");
+            logger.LogDebug("Adjunct content signing not enabled, redirecting to publicId for {AdjunctIdentifier}",
+                adjunct.Identifier());
+            return FetchEntityResult<AdjunctContentLocation>.Success(
+                new AdjunctContentLocation(adjunct.GetHostedPublicId(resourceRoot)));
         }
 
-        ObjectFromBucket objectFromBucket;
-        try
+        var signedPath = contentSigner.GetSignedPath(adjunct.AssetId, adjunct.Id);
+        if (signedPath == null)
         {
-            objectFromBucket = await bucketReader.GetObjectFromBucket(location, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Error reading content for {AdjunctIdentifier} from {Location}",
-                adjunct.Identifier(), location);
-            return FetchEntityResult<AdjunctContent>.Failure($"Error reading content for {adjunct.Identifier()}");
+            logger.LogError("AdjunctContentSigning:Secret not configured, unable to serve content for {AdjunctIdentifier}",
+                adjunct.Identifier());
+            return FetchEntityResult<AdjunctContentLocation>.Failure(
+                $"Unable to get content location for {adjunct.Identifier()}");
         }
 
-        if (objectFromBucket.Stream.IsNull())
-        {
-            // e.g. content from a non-optimised origin that Engine hasn't ingested yet
-            logger.LogDebug("Content for {AdjunctIdentifier} not found at {Location}", adjunct.Identifier(),
-                location);
-            return FetchEntityResult<AdjunctContent>.NotFound($"Content for {adjunct.Identifier()} not found");
-        }
-
-        return FetchEntityResult<AdjunctContent>.Success(new AdjunctContent(objectFromBucket.Stream,
-            adjunct.MediaType, objectFromBucket.Headers.ContentLength));
-    }
-
-    /// <summary>
-    /// Get where the adjunct's content is served from - this matches the Orchestrator, which serves 'publicId'.
-    /// Uploaded content and content at an optimised origin are served from where they are, anything else from where
-    /// Engine copied it to on ingest.
-    /// </summary>
-    /// <remarks>
-    /// Uses <see cref="Adjunct.Optimised"/>, set by Engine on ingest, rather than looking up the origin strategy (as
-    /// the Orchestrator does). Content at an optimised origin that hasn't been ingested yet is therefore not found
-    /// </remarks>
-    private ObjectInBucket? GetContentLocation(Adjunct adjunct)
-    {
-        if (adjunct.HasUploadedContent()) return Parse(adjunct.UploadedContent!);
-        if (adjunct.Optimised) return Parse(adjunct.Origin!);
-
-        return storageKeyGenerator.GetStoredAdjunctLocation(adjunct.AssetId, adjunct);
-
-        ObjectInBucket? Parse(string location)
-        {
-            var parsed = RegionalisedObjectInBucket.Parse(location);
-            if (parsed == null)
-            {
-                logger.LogWarning("Could not parse '{Location}' to serve content for {AdjunctIdentifier}", location,
-                    adjunct.Identifier());
-            }
-
-            return parsed;
-        }
+        var url = $"{resourceRoot}{signedPath}";
+        return FetchEntityResult<AdjunctContentLocation>.Success(new AdjunctContentLocation(url));
     }
 }

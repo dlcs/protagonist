@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using DLCS.AWS.S3;
 using DLCS.AWS.S3.Models;
 using DLCS.Model.Assets;
+using DLCS.Web.Auth;
 using DLCS.Web.Requests.AssetDelivery;
 using DLCS.Web.Response;
 using Microsoft.AspNetCore.Http;
@@ -21,17 +22,36 @@ public class AdjunctRequestHandler(
     IStorageKeyGenerator storageKeyGenerator,
     S3ProxyPathGenerator proxyPathGenerator,
     IAssetPathGenerator assetPathGenerator,
+    AdjunctContentSigner contentSigner,
     IOptions<OrchestratorSettings> orchestratorOptions)
 {
     private const string PrivateCacheControl = "private, max-age=600";
+    private const string NoStoreCacheControl = "private, no-store";
 
     /// <summary>
     /// Handle /adjuncts/ request, returning object detailing operation that should be carried out.
     /// </summary>
     /// <param name="httpContext">Incoming <see cref="HttpContext"/> object</param>
+    /// <param name="signedRoute">
+    /// If true, the request is for /adjuncts-content/, which API redirects '/content' requests to. These must have a
+    /// valid signature, and are served without access control.
+    /// </param>
     /// <returns><see cref="IProxyActionResult"/> object containing downstream target</returns>
-    public async Task<IProxyActionResult> HandleRequest(HttpContext httpContext)
+    public async Task<IProxyActionResult> HandleRequest(HttpContext httpContext, bool signedRoute = false)
     {
+        if (signedRoute)
+        {
+            // Signed responses bypass access control so mustn't be stored by any cache layer, whatever the outcome.
+            // The signed URL mustn't be sent on as the Referer of any requests made by content displayed in a browser.
+            // Set when the response starts, so these replace any headers set while serving the adjunct
+            httpContext.Response.OnStarting(() =>
+            {
+                httpContext.Response.Headers.CacheControl = NoStoreCacheControl;
+                httpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+                return Task.CompletedTask;
+            });
+        }
+
         var (adjunctRequest, statusCode) =
             await assetRequestProcessor.TryGetAssetDeliveryRequest<AdjunctDeliveryRequest>(httpContext);
 
@@ -45,7 +65,26 @@ public class AdjunctRequestHandler(
             logger.LogInformation("AdjunctRequestHandler.HandleRequest called with invalid or missing adjunctId.");
             return new StatusCodeResult(HttpStatusCode.BadRequest);
         }
-        var orchestrationAdjunct = await assetRequestProcessor.GetAdjunct(httpContext, adjunctRequest);
+        // Signed requests come from API's '/content' endpoint, where API credentials have already been checked.
+        // Signatures are only accepted on the signed route, 'publicId' requests are unaffected by them
+        var isSigned = false;
+        if (signedRoute)
+        {
+            if (contentSigner.Validate(httpContext.Request.Query, adjunctRequest.GetAssetId(),
+                    adjunctRequest.AdjunctId) != AdjunctContentSignature.Valid)
+            {
+                logger.LogDebug("Request for {Path} has a missing, invalid or expired signature",
+                    httpContext.Request.Path);
+                return new StatusCodeResult(HttpStatusCode.Forbidden);
+            }
+
+            isSigned = true;
+        }
+
+        // Signed requests get the current adjunct, rather than a cached one, so the result matches what API checked
+        // before redirecting here (e.g. content may have just been supplied)
+        var orchestrationAdjunct =
+            await assetRequestProcessor.GetAdjunct(httpContext, adjunctRequest, refresh: isSigned);
         if (orchestrationAdjunct == null)
         {
             logger.LogDebug("Request for {Path} adjunct not found", httpContext.Request.Path);
@@ -65,7 +104,7 @@ public class AdjunctRequestHandler(
             return new StatusCodeResult(HttpStatusCode.NotFound);
         }
         
-        if (orchestrationAdjunct.RequiresAuth)
+        if (orchestrationAdjunct.RequiresAuth && !isSigned)
         {
             if (!await assetRequestProcessor.IsAuthenticated(orchestrationAdjunct, httpContext.Request))
             {
@@ -75,7 +114,7 @@ public class AdjunctRequestHandler(
             }
         }
 
-        // By here it's either open, or user is authenticated
+        // By here it's either open, signed, or user is authenticated
         if (httpContext.Request.Method == "HEAD")
         {
             // quit with success as we've done all we need to

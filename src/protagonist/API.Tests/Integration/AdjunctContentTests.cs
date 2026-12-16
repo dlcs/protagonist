@@ -16,10 +16,13 @@ using API.Tests.Integration.Infrastructure;
 using DLCS.Core.Types;
 using DLCS.Model.Messaging;
 using DLCS.Repository;
+using DLCS.Web.Auth;
 using DLCS.Web.Response;
 using FakeItEasy;
 using Hydra.Model;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Test.Helpers.Data;
@@ -684,13 +687,11 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task GetContent_Returns200_WithUploadedContent()
+    public async Task GetContent_RedirectsToSignedContent_WhenUploadedContent()
     {
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        var content = Encoding.UTF8.GetBytes("uploaded content");
-        await PutInBucket(LocalStackFixture.OriginBucketName, UploadKey(assetId, adjunctId), content);
         await dbContext.Images.AddTestAsset(assetId)
             .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId));
         await dbContext.SaveChangesAsync();
@@ -699,57 +700,35 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var response = await GetContent(assetId, adjunctId);
 
         // Assert
-        await ShouldHaveContent(response, content, "text/plain");
+        ShouldRedirectToSignedContent(response, assetId, adjunctId);
     }
 
-    [Fact]
-    public async Task GetContent_Returns200_WithIngestedContent_WhenOriginNotOptimised()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetContent_RedirectsToSignedContent_WhenOrigin(bool optimised)
     {
-        // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
+        // Arrange - whether the content has been ingested yet is for Orchestrator to determine
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: optimised ? "_opt" : "_notopt");
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        var content = Encoding.UTF8.GetBytes("ingested content");
-        await PutInBucket(LocalStackFixture.StorageBucketName, StoredKey(assetId, adjunctId), content);
         await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, mediaType: "text/plain", origin: "https://example.org/adjunct.txt");
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", optimised: optimised,
+                origin: "https://example.org/adjunct.txt");
         await dbContext.SaveChangesAsync();
 
         // Act
         var response = await GetContent(assetId, adjunctId);
 
         // Assert
-        await ShouldHaveContent(response, content, "text/plain");
+        ShouldRedirectToSignedContent(response, assetId, adjunctId);
     }
 
     [Fact]
-    public async Task GetContent_Returns200_WithContentFromOrigin_WhenOriginOptimised()
+    public async Task GetContent_RedirectsToSignedContent_WhenAssetHasRoles()
     {
-        // Arrange
+        // Arrange - the signature means Orchestrator doesn't apply access control
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        var content = Encoding.UTF8.GetBytes("optimised content");
-        var key = $"optimised/{assetId}/{adjunctId}";
-        await PutInBucket(LocalStackFixture.OriginBucketName, key, content);
-        await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, mediaType: "text/plain", optimised: true,
-                origin: $"https://{LocalStackFixture.OriginBucketName}.s3.eu-west-1.amazonaws.com/{key}");
-        await dbContext.SaveChangesAsync();
-
-        // Act
-        var response = await GetContent(assetId, adjunctId);
-
-        // Assert
-        await ShouldHaveContent(response, content, "text/plain");
-    }
-
-    [Fact]
-    public async Task GetContent_Returns200_IgnoringAccessControl()
-    {
-        // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
-        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        var content = Encoding.UTF8.GetBytes("restricted content");
-        await PutInBucket(LocalStackFixture.OriginBucketName, UploadKey(assetId, adjunctId), content);
         await dbContext.Images.AddTestAsset(assetId, roles: "https://example.org/roles/restricted")
             .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId));
         await dbContext.SaveChangesAsync();
@@ -758,7 +737,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var response = await GetContent(assetId, adjunctId);
 
         // Assert
-        await ShouldHaveContent(response, content, "text/plain");
+        ShouldRedirectToSignedContent(response, assetId, adjunctId);
     }
 
     [Theory]
@@ -769,12 +748,6 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Arrange
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        var content = Encoding.UTF8.GetBytes("linked content");
-        if (hasContent)
-        {
-            await PutInBucket(LocalStackFixture.OriginBucketName, UploadKey(assetId, adjunctId), content);
-        }
-
         await dbContext.Images.AddTestAsset(assetId)
             .WithTestAdjunct(adjunctId, mediaType: "text/plain", withoutContentSource: !hasContent,
                 uploadedContent: hasContent ? UploadedAt(assetId, adjunctId) : null);
@@ -791,7 +764,10 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Assert
         if (hasContent)
         {
-            await ShouldHaveContent(response, content, "text/plain");
+            ShouldRedirectToSignedContent(response, assetId, adjunctId);
+            response.Headers.Location!.GetLeftPart(UriPartial.Path).Should().Be(
+                adjunct.PublicId!.Replace("/adjuncts/", "/adjuncts-content/"),
+                "content is served on the signed route for the adjunct's publicId");
         }
         else
         {
@@ -834,23 +810,6 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task GetContent_Returns404_WhenContentNotIngestedYet()
-    {
-        // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
-        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
-        await dbContext.Images.AddTestAsset(assetId)
-            .WithTestAdjunct(adjunctId, origin: "https://example.org/adjunct.txt");
-        await dbContext.SaveChangesAsync();
-
-        // Act
-        var response = await GetContent(assetId, adjunctId);
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-    }
-
-    [Fact]
     public async Task GetContent_Returns404_WhenAdjunctNotFound()
     {
         // Arrange
@@ -869,23 +828,22 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         => httpClient.AsCustomer(assetId.Customer)
             .GetAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content");
 
-    private Task PutInBucket(string bucket, string key, byte[] content)
-        => amazonS3.PutObjectAsync(new PutObjectRequest
-        {
-            BucketName = bucket,
-            Key = key,
-            InputStream = new MemoryStream(content),
-        });
-
-    private static async Task ShouldHaveContent(HttpResponseMessage response, byte[] expected, string contentType)
+    private static void ShouldRedirectToSignedContent(HttpResponseMessage response, AssetId assetId,
+        string adjunctId)
     {
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        response.Content.Headers.ContentType!.MediaType.Should().Be(contentType, "adjunct mediaType is used");
-        response.Content.Headers.ContentLength.Should().Be(expected.Length);
-        (await response.Content.ReadAsByteArrayAsync()).Should().BeEquivalentTo(expected);
-    }
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue("the redirect location is only valid briefly");
 
-    private static string StoredKey(AssetId assetId, string adjunctId) => $"{assetId}/adjuncts/{adjunctId}";
+        var location = response.Headers.Location!;
+        location.GetLeftPart(UriPartial.Path).Should().Be(
+            $"https://dlcs.digirati.io/adjuncts-content/{assetId.Customer}/{assetId.Space}/{assetId.Asset}/{adjunctId}");
+
+        // Signed with the secret from appsettings.Testing.json, which Orchestrator validates with
+        var signer = new AdjunctContentSigner(new AdjunctContentSigningSettings
+            { Secret = "test-adjunct-content-secret-0123456789abcdef" });
+        var query = new QueryCollection(QueryHelpers.ParseQuery(location.Query));
+        signer.Validate(query, assetId, adjunctId).Should().Be(AdjunctContentSignature.Valid);
+    }
 
     private Task<HttpResponseMessage> PostContent(AssetId assetId, string adjunctId, byte[] content)
     {

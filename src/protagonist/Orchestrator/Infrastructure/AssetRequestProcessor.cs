@@ -62,13 +62,25 @@ public class AssetRequestProcessor(
         return asset;
     }
 
-    public async Task<OrchestrationAdjunct?> GetAdjunct(HttpContext httpContext, AdjunctDeliveryRequest adjunctRequest)
+    /// <summary>
+    /// Get <see cref="OrchestrationAdjunct"/>, setting x-asset-id header in response if found
+    /// </summary>
+    /// <param name="httpContext">Current <see cref="HttpContext"/></param>
+    /// <param name="adjunctRequest">Parsed adjunct request</param>
+    /// <param name="refresh">If true, the cached adjunct is refreshed from the database rather than used</param>
+    /// <remarks>
+    /// Refreshing avoids API and Orchestrator disagreeing about an adjunct that Orchestrator has a stale cached copy of
+    /// </remarks>
+    public async Task<OrchestrationAdjunct?> GetAdjunct(HttpContext httpContext, AdjunctDeliveryRequest adjunctRequest,
+        bool refresh = false)
     {
         // Checked in AdjunctRequestHandler
         Debug.Assert(adjunctRequest.AdjunctId != null, "adjunctRequest.AdjunctId != null");
         
         var assetId = adjunctRequest.GetAssetId();
-        var adjunct = await adjunctTracker.GetOrchestrationAdjunct(adjunctRequest.AdjunctId, assetId);
+        var adjunct = refresh
+            ? await adjunctTracker.RefreshCachedAdjunct(adjunctRequest.AdjunctId, assetId)
+            : await adjunctTracker.GetOrchestrationAdjunct(adjunctRequest.AdjunctId, assetId);
         
         if (adjunct != null)
         {

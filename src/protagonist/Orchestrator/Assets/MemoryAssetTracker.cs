@@ -76,11 +76,17 @@ public class MemoryAssetTracker(
     {
         var cacheKey = GetCacheKey(assetId, adjunctId);
 
-        var newOrchestrationAsset = await GetOrchestrationAdjunctFromSource(adjunctId, assetId, true);
-        appCache.Add(cacheKey, newOrchestrationAsset,
-            cacheSettings.GetMemoryCacheOptions(named: CacheOverrideKeys.OrchestrationAdjunct));
+        var newOrchestrationAdjunct = await GetOrchestrationAdjunctFromSource(adjunctId, assetId, true);
+        var cacheOptions = cacheSettings.GetMemoryCacheOptions(named: CacheOverrideKeys.OrchestrationAdjunct);
+        if (newOrchestrationAdjunct?.Origin == null)
+        {
+            // Not found, or no content yet - cache briefly, as when loaded via GetOrchestrationAdjunct
+            cacheOptions.AbsoluteExpirationRelativeToNow =
+                TimeSpan.FromSeconds(cacheSettings.GetTtl(CacheDuration.Short));
+        }
 
-        return newOrchestrationAsset;
+        appCache.Add(cacheKey, newOrchestrationAdjunct ?? NullOrchestrationAdjunct, cacheOptions);
+        return newOrchestrationAdjunct;
     }
     
     public async Task<OrchestrationAdjunct?> GetOrchestrationAdjunct(string adjunctId, AssetId assetId)
