@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -891,10 +892,10 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
         (await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
 
         // Content is then supplied
-        var adjunct = await dbContext.Adjuncts.SingleAsync(a => a.AssetId == id && a.Id == adjunctId);
-        adjunct.UploadedContent =
-            $"http://{LocalStackFixture.OriginBucketName}.s3.amazonaws.com/{id}/adjuncts/{adjunctId}";
-        await dbContext.SaveChangesAsync();
+        var uploadedContent = $"http://{LocalStackFixture.OriginBucketName}.s3.amazonaws.com/{id}/adjuncts/{adjunctId}";
+        await dbContext.Adjuncts
+            .Where(a => a.AssetId == id && a.Id == adjunctId)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.UploadedContent, uploadedContent));
 
         // Act
         var response = await httpClient.GetAsync(SignedPath(id, adjunctId));

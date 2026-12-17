@@ -15,9 +15,15 @@ namespace API.Tests.Features.Adjuncts.Requests;
 
 [Trait("Category", "Database")]
 [Collection(CollectionDefinitions.DatabaseCollection.CollectionName)]
-public class GetAdjunctContentHandlerTests(DlcsDatabaseFixture dbFixture)
+public class GetAdjunctContentHandlerTests
 {
-    private readonly DlcsContext dbContext = dbFixture.DbContext;
+    private readonly DlcsContext dbContext;
+
+    public GetAdjunctContentHandlerTests(DlcsDatabaseFixture dbFixture)
+    {
+        dbContext = dbFixture.DbContext;
+        dbFixture.CleanUp();
+    }
 
     [Fact]
     public async Task Handle_ReturnsError_WhenSigningNotConfigured()
@@ -62,7 +68,7 @@ public class GetAdjunctContentHandlerTests(DlcsDatabaseFixture dbFixture)
     public async Task Handle_ReturnsPublicId_WhenSigningNotEnabled(string? secret)
     {
         // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: secret == null ? "_nosecret" : "_secret");
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         await dbContext.Images.AddTestAsset(assetId).WithTestAdjunct(adjunctId, origin: "https://example.org/adjunct");
         await dbContext.SaveChangesAsync();
