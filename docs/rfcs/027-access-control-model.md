@@ -13,6 +13,10 @@ The reasoning behind this RFC, from a customer perspective, is explored in https
 > [!NOTE]
 > This was worked through with a mock DLCS in [iiif-auth-ux-prototype](https://github.com/dlcs/iiif-auth-ux-prototype), which demos the user experience in several viewers. Its [model doc](https://github.com/dlcs/iiif-auth-ux-prototype/blob/docs/iiif-auth-v2-model/docs/iiif-auth-v2-model.md) and [scenario walkthrough](https://github.com/dlcs/iiif-auth-ux-prototype/blob/docs/iiif-auth-v2-model/docs/iiif-auth-v2-scenarios.md) take all 15 combinations of OIDC, IP, clickthrough and appointment through every call in the auth flow, with the SQL each runs. This RFC summarises the approach and the changes required; the walkthrough has the detail.
 
+## Amendments
+
+* **2026-12: role combinations revised**, after implementation and discussion with the PO. Each OR entry now gets its own access service and each AND entry one combined service, created on demand, whose page walks through every step (see [iiif-auth-v2#86](https://github.com/dlcs/iiif-auth-v2/pull/86) for implementation). This replaces the consolidated service offering all interactive providers and its choice page. OAuth callbacks are per role provider rather than per access service. See [Access Services](#access-services), [Which access services an asset gets](#which-access-services-an-asset-gets) and [OAuth callbacks](#oauth-callbacks).
+
 ## Current State
 
 As outlined in [RFC 024](024-adjunct-access-control.md), Orchestrator and IIIF-Auth-V2 meet at three points: `/services/` (building IIIF services descriptions), `/probe_internal/` (proxied by Orchestrator's public `/auth/v2/probe/`) and `/verifyAccess/` (on the delivery hot path).
@@ -285,12 +289,12 @@ An `access_services` row (name `appointment`, profile `active`), linked to that 
 }
 ```
 
-An asset whose only interactive role is an `appointment:` role gets this service. Asset A also has OIDC entries (`ccg-pa-2`, `ccg-pa-4`), so it gets the service offering both Entra and Appointment instead, whose page offers a choice between them (see [Which access services an asset gets](#which-access-services-an-asset-gets)).
+An asset whose only interactive role is an `appointment:` role gets this service. Asset A also has OIDC entries (`ccg-pa-2`, `ccg-pa-4`). These are OR entries, so it gets the Entra service as well as this one, and the user picks either in the viewer (see [Which access services an asset gets](#which-access-services-an-asset-gets)).
 
 Dana's visit to the reading room then goes:
 
 1. **Probe, no token, from the reading room.** Asset A has an `ip:` role, so Orchestrator calls `/probe_internal/` with `X-Forwarded-For`. The reading room IP gives `ip:dlip-reading-room`. The third entry still needs `appointment:token-based`, which Dana can get by entering a key, so the probe returns **401**: "Sign in, or enter your appointment key".
-2. **Access service.** Dana opens `/access/2/appointment` (or the choice page) and enters `a5rf65ne99pa`. The appointment is found, active and within its window, so IIIF-Auth-V2 creates a session, adds the `session_appointments` row, sets the cookie and closes the tab.
+2. **Access service.** Dana opens `/access/2/appointment` and enters `a5rf65ne99pa`. The appointment is found, active and within its window, so IIIF-Auth-V2 creates a session, adds the `session_appointments` row, sets the cookie and closes the tab.
 3. **Token.** The client gets a token from `/access/2/token`, using the cookie.
 4. **Probe, with the token.** Orchestrator sends the token, `X-Forwarded-For` and the asset's metadata fields. `ip:dlip-reading-room` is met by the IP. `appointment:token-based` is met because the asset's `string1`, `LIDDLE/WW2/HFIU/003`, is under `LIDDLE/WW2/HFIU` and the asset is in scope `b76hr45e`. The third entry is met, so the probe returns **200**.
 5. **The same session on an asset outside the patterns**, e.g. `string1 = LIDDLE/WW2/EVAC/014`, gets **403** "Not part of your appointment". From home, it gets **403** "Only available in the Research Centre".
@@ -305,30 +309,40 @@ An access service offers a *set* of providers:
 * **One OIDC provider**: the page redirects straight to the IdP, as today.
 * **Appointment**: the page is a key entry form.
 * **Clickthrough**: no content, as today. The client has already shown the terms from the service's `heading`/`note`.
-* **Several interactive providers** (e.g. Entra and Appointment): the page offers a choice, e.g. "Sign in with Entra" or "Enter an appointment key".
+* **Several providers** (e.g. Entra and Appointment): **all** of them are needed. The page lists one step per provider, e.g. "1. Sign in", "2. Enter an appointment key". A clickthrough step shows its terms (the `heading`/`note` of the clickthrough's own service) with an "accept" link. Each step returns to the page, done steps are marked, and the window closes once every step is done. This includes a step that needed a significant gesture.
 
-URLs still use the access service's `name` (`/access/{customer}/{name}`). The page can't know which asset the user came from, so a choice page may offer a route that can't work for that asset. Only the probe's note can say which will work.
+URLs still use the access service's `name` (`/access/{customer}/{name}`). A step is `/access/{customer}/{name}/{providerName}`. Logging out of a service with several providers logs out of every provider it offers.
 
 ### Which access services an asset gets
 
 `/services/` decides from the asset's roles:
 
-1. The asset's roles -> the distinct set of their `RoleProviderId`s.
-2. **`external`**: emitted only if an entry is made **entirely** of `ip:` roles, i.e. being on site is enough on its own. When IP is only part of an entry, the `external` flow can't satisfy it, so it isn't emitted and the probe explains the location requirement.
-3. **Clickthrough**: always one service per Clickthrough provider, as each carries its own terms.
-4. **Everything else** (the interactive set: Oidc, Appointment) -> **one** `active` service. That's the service whose provider set exactly matches, or else the smallest service whose set contains it. A customer has a consolidated service offering all its interactive providers, so there is always a match. Services for smaller sets are optional and only refine the wording.
+**One service per OR condition, one combined service per AND group.** IIIF Auth 2 has no way to say that two services are both needed, so an AND group is one service whose page walks through every step. For each role entry, the distinct set of its roles' `RoleProviderId`s gives:
 
-So an asset gets at most one `external`, one clickthrough (unless it needs several) and one other `active` service. A client that only uses the first `active` service (e.g. Theseus, via react-iiif-vault) still offers every interactive route.
+1. **Only IpRestriction providers** -> one **`external`** service per provider (place), i.e. being on site is enough on its own.
+2. **One other provider** -> that provider's service. Clickthrough is `active` with the clickthrough flow, Oidc and Appointment are `active`.
+3. **Several providers (AND)** -> **one** `active` service whose provider set is exactly the entry's non-IP providers. IP is folded in: it isn't a step, as there's nothing the user can do on the page, so the probe explains the location requirement. Clickthrough is a step, showing its terms.
+
+An entry with a role that isn't configured is skipped, as no service could grant it. Services are de-duplicated and ordered `external`, then other `active`, then clickthrough.
+
+| Entries              | Services                                                    |
+| -------------------- | ----------------------------------------------------------- |
+| `staff`, `appointment` (OR) | two `active`: sign in, appointment                   |
+| `staff+appointment` (AND)   | one `active` with two steps                          |
+| `ip:x+appointment`          | one `active` (the appointment service), IP folded in |
+| `ip:x`, `staff`             | `external` for `x`, and `active` for sign in         |
+| `clickthrough+staff`        | one `active` with two steps: accept terms, sign in   |
+
+**Combined services are created when missing.** If no service has exactly the needed provider set, `/services/` creates and stores one: named from the providers' names, sorted and joined with `-and-` (e.g. `appointment-and-entra-staff`, with `-2`, `-3`… if the name is taken by a different set), with a generic label such as "Enter an appointment key and sign in". It's a normal `access_services` row, so its wording can be edited afterwards and is kept. An existing service with the same provider set, whatever its name, is used instead, with its wording. Customers don't need to set up combinations in advance.
 
 Rules enforced on write:
 
 * IpRestriction providers are linked only to `external` services, and `external` services contain only IpRestriction providers.
-* A Clickthrough service offers exactly one provider.
-* The customer has a service offering all its interactive providers.
 * A role's prefix matches its provider's type.
+* A role provider's `name` is URL-safe and unique (ignoring case), as it's part of step, callback and generated service URLs.
 
 > [!NOTE]
-> Matching a provider set to a service can be done in memory: build a `Dictionary<providerKey, AccessService>` (sorted provider ids) when the customer's access services are loaded into the existing per-customer cache. Uniqueness of provider sets is checked by the API on write.
+> Matching a provider set to a service is done in memory from the per-customer cache of access services. A created service has to be visible to every instance, so a service not found in the cache is looked up in the database before giving up.
 
 ### Caching services descriptions
 
@@ -346,7 +360,9 @@ The suggestion is to split the response, so the part that can be shared has a UR
 
 ### OAuth callbacks
 
-The callback is `/access/{customer}/{name}/oauth2/callback`. An access service offering several providers needs to know which one the user chose, so `role_provision_tokens` gains `role_provider_id`, set when sign-in starts. Each access service that includes an OIDC provider has its own callback URL, which must be registered as a redirect URI with that IdP.
+The callback is per **role provider**, not per access service: `/access/{customer}/{providerName}/oauth2/callback`. An OIDC provider can be a step in many combined services, some created on the fly, so a per-service URL couldn't be registered with the IdP in advance. `role_provision_tokens` gains `role_provider_id` and `access_service_id`, set when sign-in starts, so the callback knows the provider and which service to return to.
+
+Existing per-service callback URLs keep working: the segment may be the provider's name or the name of a service offering it. The migration names each provider after the service it was the only provider of, so for existing single-OIDC services the URL is unchanged. Renaming an OIDC provider changes its callback URL, so it has to be re-registered with the IdP.
 
 ## Probe
 
@@ -392,6 +408,8 @@ ALTER TABLE access_services DROP COLUMN role_provider_id;
 CREATE TABLE access_service_role_providers (
     access_service_id uuid NOT NULL REFERENCES access_services (id),
     role_provider_id  uuid NOT NULL REFERENCES role_providers (id),
+    label             jsonb,     -- step link text on the steps page, LanguageMap
+    ordinal           integer,   -- step order
     PRIMARY KEY (access_service_id, role_provider_id)
 );
 
@@ -421,9 +439,10 @@ CREATE TABLE session_appointments (
     PRIMARY KEY (session_user_id, appointment_id)
 );
 
--- role_provision_tokens: which provider a combination service's sign-in is for, and the appointment
--- carried through the significant gesture
+-- role_provision_tokens: which provider a sign-in is for, the service to return to (steps page), and the
+-- appointment carried through the significant gesture
 ALTER TABLE role_provision_tokens ADD COLUMN role_provider_id uuid REFERENCES role_providers (id);
+ALTER TABLE role_provision_tokens ADD COLUMN access_service_id uuid;
 ALTER TABLE role_provision_tokens ADD COLUMN appointment_id uuid REFERENCES appointments (id);
 
 -- probe wording overrides
@@ -443,7 +462,8 @@ Migrating existing data:
 
 * `roles.role_provider_id` is the `role_provider_id` of the role's current `access_service_id`.
 * Each existing access service gets one `access_service_role_providers` row for its current provider.
-* Each customer with interactive providers needs a consolidated service offering all of them.
+* Each role provider is named after the service it was the only provider of (else `provider-{id}`), keeping existing OIDC callback URLs.
+* Combined services don't need creating up front, `/services/` creates them as needed.
 
 ### Changes Required
 
@@ -458,9 +478,11 @@ Migrating existing data:
 * **Sessions accumulate**: a new grant merges roles and appointments into the existing session instead of replacing it. (Known issue, already on the backlog.) Logout ends everything in the session.
 * **Access service pages**:
   * resolve the provider from `access_service_role_providers`, not `AccessService.RoleProvider`
-  * a choice page for services with several interactive providers, with a way to pick one (e.g. a `provider` parameter)
+  * a steps page for services with several providers, one step per provider at `/access/{customer}/{name}/{providerName}`, each returning to the page
+  * create combined services in `/services/` when an AND entry has none
   * an appointment key form and `POST` handler (`AppointmentProviderHandler`)
-* **OAuth callback**: take the provider from `role_provision_tokens.role_provider_id`.
+* **OAuth callback**: one per role provider, taking the provider and service from `role_provision_tokens`. Existing per-service URLs keep working.
+* **Logout**: a service with several providers logs out of all of them.
 * **`ClickThroughProviderHandler`**: grant roles by `role_provider_id`.
 * **API**:
   * CRUD for role providers (the new types), roles (`role_provider_id`), access service provider sets, appointments and probe messages
