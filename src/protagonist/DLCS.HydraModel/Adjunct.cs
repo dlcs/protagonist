@@ -94,10 +94,10 @@ public class Adjunct : DlcsResource
 
     [RdfProperty(Description = "True if content was supplied by POSTing to 'content', rather than from an 'origin' or " +
                                "'externalId'. Omitted otherwise. Set by the platform; ignored if supplied, and not " +
-                               "required when updating the adjunct.",
+                               "required when updating the adjunct..",
         Range = Names.XmlSchema.Boolean, ReadOnly = true, WriteOnly = false)]
-    [JsonProperty(Order = 22, PropertyName = "uploadedContent")]
-    public bool? UploadedContent { get; set; }
+    [JsonProperty(Order = 22, PropertyName = "hosted")]
+    public bool? Hosted { get; set; }
 
     [RdfProperty(Description = "The reason why this adjunct exists.",
         Range = Names.XmlSchema.String, ReadOnly = false, WriteOnly = false)]
@@ -125,7 +125,7 @@ public class Adjunct : DlcsResource
     public string? Batch { get; set; }
 
     [HydraLink(Description = "Binary content for this adjunct can be POSTed here. The content is stored by the " +
-                             "platform, 'uploadedContent' is set to true, any 'origin' or 'externalId' is " +
+                             "platform, 'hosted' is set to true, any 'origin' or 'externalId' is " +
                              "cleared and the adjunct is queued for ingestion. Not output for adjuncts with an " +
                              "'externalId', as their content is not hosted by the platform.",
         Range = Names.Hydra.Resource, ReadOnly = true, WriteOnly = false)]
@@ -164,7 +164,7 @@ public class AdjunctClass : Class
             {
                 Id = operationId + "content_upload",
                 Method = "POST",
-                Label = "Supply binary content for this adjunct. Sets 'uploadedContent' to true, clears any 'origin' or 'externalId' and queues the adjunct for ingestion",
+                Label = "Supply binary content for this adjunct. Sets 'hosted' to true, clears any 'origin' or 'externalId' and queues the adjunct for ingestion",
                 Expects = Names.Owl.Nothing,
                 Returns = "vocab:Adjunct",
                 StatusCodes = new[]
