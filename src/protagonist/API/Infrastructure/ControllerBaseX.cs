@@ -183,19 +183,36 @@ public static class ControllerBaseX
         string? errorTitle,
         Func<T, JsonLdBase>? hydraBuilder = null)
         where T : class
+        => controller.FetchResultToActionResult(entityResult, instance, errorTitle,
+            entity => hydraBuilder == null ? controller.Ok(entity) : controller.Ok(hydraBuilder(entity)));
+
+    /// <summary>
+    /// Create an IActionResult from specified FetchEntityResult{T}, using <paramref name="resultBuilder"/> to create
+    /// the result on success. For responses that aren't a Hydra representation (e.g. binary content)
+    /// </summary>
+    /// <param name="controller">Current controllerBase object</param>
+    /// <param name="entityResult">Result to transform</param>
+    /// <param name="instance">The value for <see cref="Error.Instance" />.</param>
+    /// <param name="errorTitle">The value for <see cref="Error.Title" />.</param>
+    /// <param name="resultBuilder">Delegate to create the result from Result.Entity on success</param>
+    /// <typeparam name="T">Type of entity being fetched</typeparam>
+    public static IActionResult FetchResultToActionResult<T>(this ControllerBase controller,
+        FetchEntityResult<T> entityResult,
+        string? instance,
+        string? errorTitle,
+        Func<T, IActionResult> resultBuilder)
+        where T : class
     {
         if (entityResult.Error)
         {
             return controller.HydraProblem(entityResult.ErrorMessage, instance, 500, errorTitle);
         }
-        
+
         if (entityResult.EntityNotFound || entityResult.Entity == null)
         {
             return controller.HydraNotFound();
         }
 
-        return hydraBuilder == null
-            ? controller.Ok(entityResult.Entity)
-            : controller.Ok(hydraBuilder(entityResult.Entity));
+        return resultBuilder(entityResult.Entity);
     }
 }

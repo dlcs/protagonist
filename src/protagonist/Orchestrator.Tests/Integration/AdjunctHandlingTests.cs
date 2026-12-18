@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -7,11 +8,14 @@ using System.Text.Json;
 using Amazon.S3;
 using Amazon.S3.Model;
 using DLCS.Core.Collections;
+using DLCS.Core.Types;
 using DLCS.Model.Assets;
 using DLCS.Model.Policies;
 using DLCS.Repository;
+using DLCS.Web.Auth;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Orchestrator.Settings;
 using Orchestrator.Tests.Integration.Infrastructure;
@@ -36,6 +40,7 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
     private readonly ApiStub apiStub;
     private readonly IAmazonS3 amazonS3;
     private const string CdnSecret = "test-cdn-secret";
+    private const string ContentSigningSecret = "test-adjunct-content-secret-0123456789abcdef";
     private readonly List<ImageDeliveryChannel> deliveryChannelsForFile =
     [
         new()
@@ -58,6 +63,7 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
             .WithLocalStack(orchestratorFixture.LocalStackFixture)
             .WithConfigValue("Auth:Auth2ServiceRoot", $"{stubAddress}/auth2/")
             .WithConfigValue("Auth:CdnOriginVerify:Secrets:0", CdnSecret)
+            .WithConfigValue("AdjunctContentSigning:Secret", ContentSigningSecret)
             .WithTestServices(services =>
             {
                 services
@@ -820,6 +826,163 @@ public class AdjunctHandlingTests : IClassFixture<ProtagonistAppFactory<Startup>
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+    }
+
+    [Fact]
+    public async Task Get_Signed_ReturnsAdjunct_WithoutAuthCheck_AndNotCached()
+    {
+        // Arrange - signed requests come from API's '/content' endpoint, where API credentials have been checked
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_Signed_ReturnsAdjunct_WithoutAuthCheck_AndNotCached);
+        await dbContext.Images.AddTestAsset(id, mediaType: "text/plain",
+                origin: $"{stubAddress}/testfile", roles: "basic", imageDeliveryChannels: deliveryChannelsForFile)
+            .WithTestAdjunct(adjunctId, origin: $"{stubAddress}/testadjunct");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.GetAsync(SignedPath(id, adjunctId));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "a valid signature bypasses access control");
+        response.Headers.CacheControl!.NoStore.Should().BeTrue("signed responses bypass access control");
+        response.Headers.CacheControl.Private.Should().BeTrue();
+        response.Headers.Should().ContainKey("Referrer-Policy").WhoseValue.Should().ContainSingle("no-referrer");
+        (await response.Content.ReadFromJsonAsync<ProxyResponse>())!.Uri.Query.Should()
+            .NotContain(AdjunctContentSigner.SignatureParam, "the signature isn't forwarded to storage");
+    }
+
+    [Fact]
+    public async Task Get_Signed_AnnotationAdjunct_RewritesTopLevelId_AndNotCached()
+    {
+        // Arrange - content is the same as for 'publicId'
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_Signed_AnnotationAdjunct_RewritesTopLevelId_AndNotCached);
+        var s3Key = $"{id}/adjuncts/{adjunctId}";
+        await amazonS3.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = LocalStackFixture.OriginBucketName,
+            Key = s3Key,
+            ContentBody = """{ "id": "https://old.example.org/1", "type": "AnnotationPage", "items": [] }""",
+            ContentType = "application/json"
+        });
+        await dbContext.Images.AddTestAsset(id, roles: "basic")
+            .WithTestAdjunct(adjunctId, mediaType: "application/json", iiifLinkType: IIIFLinkType.Annotations,
+                uploadedContent: $"http://{LocalStackFixture.OriginBucketName}.s3.amazonaws.com/{s3Key}");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.GetAsync(SignedPath(id, adjunctId));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
+        json.GetProperty("id").GetString().Should().EndWith($"/adjuncts/{id}/{adjunctId}",
+            "the id is the adjunct's publicId, not the signed route");
+    }
+
+    [Fact]
+    public async Task Get_Signed_ServesCurrentAdjunct_RatherThanCached()
+    {
+        // Arrange - adjunct without content, so the cached adjunct has nothing to serve
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_Signed_ServesCurrentAdjunct_RatherThanCached);
+        await dbContext.Images.AddTestAsset(id).WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+        (await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // Content is then supplied
+        var uploadedContent = $"http://{LocalStackFixture.OriginBucketName}.s3.amazonaws.com/{id}/adjuncts/{adjunctId}";
+        await dbContext.Adjuncts
+            .Where(a => a.AssetId == id && a.Id == adjunctId)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.UploadedContent, uploadedContent));
+
+        // Act
+        var response = await httpClient.GetAsync(SignedPath(id, adjunctId));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "signed requests don't use the cached adjunct");
+    }
+
+    [Fact]
+    public async Task Get_Signed_Returns404_AndNotCached_IfNoContent()
+    {
+        // Arrange
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_Signed_Returns404_AndNotCached_IfNoContent);
+        await dbContext.Images.AddTestAsset(id).WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await httpClient.GetAsync(SignedPath(id, adjunctId));
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("unsigned")]
+    [InlineData("expired")]
+    [InlineData("other-adjunct")]
+    [InlineData("tampered")]
+    [InlineData("expiry-only")]
+    public async Task Get_InvalidSignature_Returns403_AndNotCached(string scenario)
+    {
+        // Arrange - adjunct is open, so would be served on its publicId, but the signed route requires a signature
+        var id = AssetIdGenerator.GetAssetId(assetPostfix: $"_{scenario}");
+        const string adjunctId = nameof(Get_InvalidSignature_Returns403_AndNotCached);
+        await dbContext.Images.AddTestAsset(id, mediaType: "text/plain",
+                origin: $"{stubAddress}/testfile", imageDeliveryChannels: deliveryChannelsForFile)
+            .WithTestAdjunct(adjunctId, origin: $"{stubAddress}/testadjunct");
+        await dbContext.SaveChangesAsync();
+
+        var path = scenario switch
+        {
+            "expired" => SignedPath(id, adjunctId, DateTimeOffset.UtcNow.AddMinutes(-5)),
+            "unsigned" => $"adjuncts-content/{id}/{adjunctId}",
+            "other-adjunct" => $"adjuncts-content/{id}/{adjunctId}?{GetSigner().GetQueryString(id, "other")}",
+            "tampered" => SignedPath(id, adjunctId)[..^1] + "x",
+            _ => $"adjuncts-content/{id}/{adjunctId}?{AdjunctContentSigner.ExpiresParam}=9999999999",
+        };
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        response.Headers.Should().ContainKey("Referrer-Policy").WhoseValue.Should().ContainSingle("no-referrer");
+    }
+
+    [Fact]
+    public async Task Get_PublicId_IgnoresSignature()
+    {
+        // Arrange - signatures are only accepted on the signed route, so 'publicId' access control still applies
+        var id = AssetIdGenerator.GetAssetId();
+        const string adjunctId = nameof(Get_PublicId_IgnoresSignature);
+        await dbContext.Images.AddTestAsset(id, mediaType: "text/plain",
+                origin: $"{stubAddress}/testfile", roles: "basic", imageDeliveryChannels: deliveryChannelsForFile)
+            .WithTestAdjunct(adjunctId, origin: $"{stubAddress}/testadjunct");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response =
+            await httpClient.GetAsync($"adjuncts/{id}/{adjunctId}?{GetSigner().GetQueryString(id, adjunctId)}");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    private static string SignedPath(AssetId id, string adjunctId, DateTimeOffset? now = null)
+        => GetSigner(now).GetSignedPath(id, adjunctId)!;
+
+    private static AdjunctContentSigner GetSigner(DateTimeOffset? now = null)
+    {
+        var timeProvider = A.Fake<TimeProvider>();
+        A.CallTo(() => timeProvider.GetUtcNow()).Returns(now ?? DateTimeOffset.UtcNow);
+        return new AdjunctContentSigner(new AdjunctContentSigningSettings { Secret = ContentSigningSecret },
+            timeProvider);
     }
 
     // Regex for presignedURL, port will depend on what localStack is using. Date + Signature will always differ.

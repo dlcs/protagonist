@@ -147,10 +147,16 @@ public static class AdjunctConverter
     {
         if (adjunct.ExternalId != null) return adjunct.ExternalId.ToString();
 
-        return adjunct.HasContent()
-            ? $"{urlRoots.ResourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}"
-            : null;
+        return adjunct.HasContent() ? adjunct.GetHostedPublicId(urlRoots.ResourceRoot) : null;
     }
+
+    /// <summary>
+    /// Get the publicId that Orchestrator serves a platform-hosted adjunct's content at
+    /// </summary>
+    /// <param name="adjunct">The adjunct to get publicId for</param>
+    /// <param name="resourceRoot">Root of public-facing resources, with trailing '/'</param>
+    public static string GetHostedPublicId(this Adjunct adjunct, string resourceRoot)
+        => $"{resourceRoot}adjuncts/{adjunct.AssetId.Customer}/{adjunct.AssetId.Space}/{adjunct.AssetId.Asset}/{adjunct.Id}";
     
     /// <summary>
     /// Attempts to parse an asset reference from a short form ("customer/space/assetId") or full URI.

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using DLCS.Core.Caching;
 using DLCS.Core.Settings;
+using DLCS.Web.Auth;
 using DLCS.Web.Response;
 
 namespace Orchestrator.Settings;
@@ -148,6 +149,12 @@ public class OrchestratorSettings
     public ImageIngestSettings ImageIngest { get; set; } = new();
 
     public GatewayTokenSettings GatewayToken { get; set; } = new();
+
+    /// <summary>
+    /// Settings for validating signed requests for an adjunct's content, which API redirects '/content' requests to.
+    /// A valid signature bypasses access control. Must be configured with the same secret as API
+    /// </summary>
+    public AdjunctContentSigningSettings AdjunctContentSigning { get; set; } = new();
 
     /// <summary>
     /// Maximum permitted size in bytes for annotation adjuncts that are loaded into memory for id-rewriting.

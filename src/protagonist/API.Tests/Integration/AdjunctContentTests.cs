@@ -16,10 +16,13 @@ using API.Tests.Integration.Infrastructure;
 using DLCS.Core.Types;
 using DLCS.Model.Messaging;
 using DLCS.Repository;
+using DLCS.Web.Auth;
 using DLCS.Web.Response;
 using FakeItEasy;
 using Hydra.Model;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Test.Helpers.Data;
@@ -681,6 +684,165 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var error = await response.ReadAsJsonAsync<Error>(ensureSuccess: false);
         error.Detail.Should().Contain("Adjunct id 'content' is reserved");
+    }
+
+    [Fact]
+    public async Task GetContent_RedirectsToSignedContent_WhenUploadedContent()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId));
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        ShouldRedirectToSignedContent(response, assetId, adjunctId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetContent_RedirectsToSignedContent_WhenOrigin(bool optimised)
+    {
+        // Arrange - whether the content has been ingested yet is for Orchestrator to determine
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: optimised ? "_opt" : "_notopt");
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", optimised: optimised,
+                origin: "https://example.org/adjunct.txt");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        ShouldRedirectToSignedContent(response, assetId, adjunctId);
+    }
+
+    [Fact]
+    public async Task GetContent_RedirectsToSignedContent_WhenAssetHasRoles()
+    {
+        // Arrange - the signature means Orchestrator doesn't apply access control
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId, roles: "https://example.org/roles/restricted")
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", uploadedContent: UploadedAt(assetId, adjunctId));
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        ShouldRedirectToSignedContent(response, assetId, adjunctId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetContent_ContentLinkOnAdjunct_ResolvesToContent(bool hasContent)
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, mediaType: "text/plain", withoutContentSource: !hasContent,
+                uploadedContent: hasContent ? UploadedAt(assetId, adjunctId) : null);
+        await dbContext.SaveChangesAsync();
+
+        var adjunctResponse = await httpClient.AsCustomer(assetId.Customer)
+            .GetAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}");
+        var adjunct = await adjunctResponse.ReadAsHydraResponseAsync<Adjunct>();
+        adjunct.Content.Should().NotBeNull("the content link is output for any adjunct that isn't external");
+
+        // Act
+        var response = await httpClient.AsCustomer(assetId.Customer).GetAsync(adjunct.Content);
+
+        // Assert
+        if (hasContent)
+        {
+            ShouldRedirectToSignedContent(response, assetId, adjunctId);
+            response.Headers.Location!.GetLeftPart(UriPartial.Path).Should().Be(
+                adjunct.PublicId!.Replace("/adjuncts/", "/adjuncts-content/"),
+                "content is served on the signed route for the adjunct's publicId");
+        }
+        else
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, "no content has been supplied yet");
+        }
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenAdjunctExternal()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, externalId: "https://example.org/external.txt");
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenAdjunctHasNoContent()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        var adjunctId = AdjunctIdGenerator.GetAdjunctId();
+        await dbContext.Images.AddTestAsset(assetId)
+            .WithTestAdjunct(adjunctId, withoutContentSource: true);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, adjunctId);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetContent_Returns404_WhenAdjunctNotFound()
+    {
+        // Arrange
+        var assetId = AssetIdGenerator.GetAssetId();
+        await dbContext.Images.AddTestAsset(assetId);
+        await dbContext.SaveChangesAsync();
+
+        // Act
+        var response = await GetContent(assetId, "not-found");
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private Task<HttpResponseMessage> GetContent(AssetId assetId, string adjunctId)
+        => httpClient.AsCustomer(assetId.Customer)
+            .GetAsync($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content");
+
+    private static void ShouldRedirectToSignedContent(HttpResponseMessage response, AssetId assetId,
+        string adjunctId)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        response.Headers.CacheControl!.NoStore.Should().BeTrue("the redirect location is only valid briefly");
+
+        var location = response.Headers.Location!;
+        location.GetLeftPart(UriPartial.Path).Should().Be(
+            $"https://dlcs.digirati.io/adjuncts-content/{assetId.Customer}/{assetId.Space}/{assetId.Asset}/{adjunctId}");
+
+        // Signed with the secret from appsettings.Testing.json, which Orchestrator validates with
+        var signer = new AdjunctContentSigner(new AdjunctContentSigningSettings
+            { Secret = "test-adjunct-content-secret-0123456789abcdef" });
+        var query = new QueryCollection(QueryHelpers.ParseQuery(location.Query));
+        signer.Validate(query, assetId, adjunctId).Should().Be(AdjunctContentSignature.Valid);
     }
 
     private Task<HttpResponseMessage> PostContent(AssetId assetId, string adjunctId, byte[] content)

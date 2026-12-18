@@ -73,6 +73,7 @@ public class Startup
             .AddSingleton<IEncryption, SHA256>()
             .AddSingleton<JwtAuthHelper>()
             .AddSingleton<DlcsApiAuth>()
+            .AddAdjunctContentSigning(apiSettings.AdjunctContentSigning)
             .AddTransient<ClaimsPrincipal>(s => s.GetRequiredService<IHttpContextAccessor>().HttpContext!.User)
             .AddCaching(cacheSettings)
             .AddDataAccess(configuration)

@@ -715,6 +715,42 @@ public class MemoryAssetTrackerTests
         }
     }
 
+    [Theory]
+    [InlineData(false, null, true)]
+    [InlineData(true, null, true)]
+    [InlineData(true, "https://example.org/origin", false)]
+    public async Task RefreshCachedAdjunct_CachesBriefly_IfNotFoundOrNoContent(bool found, string? origin,
+        bool expectShortTtl)
+    {
+        // Arrange - refreshing shouldn't cache an adjunct without content for longer than GetOrchestrationAdjunct does
+        var assetId = new AssetId(1, 1, nameof(RefreshCachedAdjunct_CachesBriefly_IfNotFoundOrNoContent));
+        const string adjunctId = "adjunct";
+        A.CallTo(() => adjunctRepository.GetAdjunct(adjunctId, assetId, true)).Returns(found
+            ? new Adjunct
+            {
+                Id = adjunctId, AssetId = assetId, Origin = origin, MediaType = "text/plain",
+                IIIFLink = IIIFLinkType.SeeAlso, Type = "Text", Asset = new Asset()
+            }
+            : null);
+        var cacheSettings = new CacheSettings();
+        var appCache = A.Fake<IAppCache>();
+        var trackerSut = new MemoryAssetTracker(assetRepository, adjunctRepository, appCache, thumbRepository,
+            customerOriginStrategyRepository, Options.Create(new OrchestratorSettings { Caching = cacheSettings }),
+            new NullLogger<MemoryAssetTracker>());
+
+        // Act
+        await trackerSut.RefreshCachedAdjunct(adjunctId, assetId);
+
+        // Assert
+        var expectedTtl = expectShortTtl
+            ? cacheSettings.GetTtl(CacheDuration.Short)
+            : cacheSettings.GetTtl(CacheDuration.Default, CacheSource.Memory, CacheOverrideKeys.OrchestrationAdjunct);
+        A.CallTo(() => appCache.Add(A<string>._, A<OrchestrationAdjunct>.That.Not.IsNull(),
+                A<MemoryCacheEntryOptions>.That.Matches(o =>
+                    o.AbsoluteExpirationRelativeToNow == TimeSpan.FromSeconds(expectedTtl))))
+            .MustHaveHappenedOnceExactly();
+    }
+
     [Fact]
     public async Task GetOrchestrationAdjunct_UploadedContent_ServedFromOriginBucket()
     {

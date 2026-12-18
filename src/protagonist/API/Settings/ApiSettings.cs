@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using DLCS.AWS.Settings;
 using DLCS.Core.Settings;
+using DLCS.Web.Auth;
 
 namespace API.Settings;
 
@@ -51,6 +52,12 @@ public class ApiSettings
     /// Kestrel's MaxRequestBodySize (100 MB) applies first, so this has no effect if set higher than that
     /// </remarks>
     public long MaxAdjunctContentSizeBytes { get; set; } = 5 * 1024 * 1024;
+
+    /// <summary>
+    /// Settings for signing the URLs that requests for an adjunct's '/content' are redirected to. These are served by
+    /// Orchestrator, which must be configured with the same secret
+    /// </summary>
+    public AdjunctContentSigningSettings AdjunctContentSigning { get; set; } = new();
 
     /// <summary>
     /// Whether legacy support is enabled by default

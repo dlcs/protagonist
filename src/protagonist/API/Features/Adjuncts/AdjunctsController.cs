@@ -108,6 +108,46 @@ public class AdjunctsController(
     }
 
     /// <summary>
+    /// Get the binary content hosted by the platform for an adjunct. If AdjunctContentSigning:Enabled this redirects
+    /// to a short-lived, signed Orchestrator URL that serves the same content as the adjunct's 'publicId', without
+    /// applying the access control that otherwise applies, as API credentials have been supplied. Otherwise this
+    /// redirects to the adjunct's 'publicId', which is subject to access control.
+    /// </summary>
+    /// <remarks>
+    /// Sample request:
+    ///
+    ///     GET: /customers/1/spaces/1/images/my-image/adjuncts/my-adjunct/content
+    /// </remarks>
+    /// <returns>
+    /// 302 to the adjunct's content. 404 if the adjunct has no hosted content - it is external or has had no content
+    /// supplied. Content that has not been ingested yet is 404 from the redirect location.
+    /// </returns>
+    [HttpGet("{adjunctId}/content")]
+    [ProducesResponseType(302)]
+    [ProducesResponseType(404, Type = typeof(Error))]
+    public async Task<IActionResult> GetAdjunctContent(int customerId, int spaceId, string imageId, string adjunctId,
+        CancellationToken cancellationToken = default)
+    {
+        var assetId = new AssetId(customerId, spaceId, imageId);
+        var getAdjunctContent = new GetAdjunctContent(assetId, adjunctId);
+
+        return await HandleFetch(
+            getAdjunctContent,
+            RedirectToContent,
+            assetId.ToString(),
+            errorTitle: "Get adjunct content failed",
+            cancellationToken: cancellationToken
+        );
+
+        // The location may be signed and only valid briefly, so the redirect mustn't be cached
+        IActionResult RedirectToContent(AdjunctContentLocation location)
+        {
+            Response.Headers.CacheControl = "no-store";
+            return Redirect(location.Url);
+        }
+    }
+
+    /// <summary>
     /// Supply binary content for an existing adjunct.
     /// </summary>
     /// <remarks>

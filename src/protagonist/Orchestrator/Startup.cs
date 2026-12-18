@@ -72,6 +72,7 @@ public class Startup
             .AddSingleton<AdjunctRequestHandler>()
             .AddSingleton<S3ProxyPathGenerator>()
             .AddSingleton<GatewayTokenGenerator>()
+            .AddAdjunctContentSigning(orchestratorSettings.AdjunctContentSigning)
             .AddTransient<IAssetPathGenerator, ConfigDrivenAssetPathGenerator>()
             .AddSingleton<AssetRequestProcessor>()
             .AddSingleton<DownstreamDestinationSelector>()
