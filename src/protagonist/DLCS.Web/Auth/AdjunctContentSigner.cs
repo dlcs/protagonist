@@ -29,7 +29,7 @@ public class AdjunctContentSigningSettings
 
     /// <summary>
     /// How long, in seconds, a signed URL is valid for. Defaults to 5 seconds, which covers a client following the
-    /// redirect, including a new TLS connection on a slow network, with margin
+    /// redirect, including a new TLS connection on a slow network, with margin.
     /// </summary>
     public int LifetimeSecs { get; set; } = 5;
 
@@ -100,27 +100,43 @@ public class AdjunctContentSigner
     /// </summary>
     public bool IsEnabled { get; }
 
+    /// <summary>
+    /// Why signing is disabled, if a secret is set but the settings are invalid. Null if signing is enabled or no
+    /// secret is set
+    /// </summary>
+    /// <remarks>
+    /// Invalid settings disable signing rather than throwing, so they don't prevent anything else being served
+    /// </remarks>
+    public string? ConfigurationError { get; }
+
     public AdjunctContentSigner(AdjunctContentSigningSettings settings, TimeProvider? timeProvider = null)
     {
         this.timeProvider = timeProvider ?? TimeProvider.System;
-        IsEnabled = settings.Secret.HasText();
-        secret = IsEnabled ? Encoding.UTF8.GetBytes(settings.Secret!) : [];
-
-        // The signed value is public, so a short or guessable secret could be found offline from any signed URL
-        if (IsEnabled && secret.Length < MinSecretBytes)
-        {
-            throw new ArgumentException(
-                $"Secret must be at least {MinSecretBytes} bytes but is {secret.Length}", nameof(settings));
-        }
-
-        if (settings.LifetimeSecs <= 0)
-        {
-            throw new ArgumentException(
-                $"LifetimeSecs must be greater than 0 but is {settings.LifetimeSecs}", nameof(settings));
-        }
-
         lifetimeSecs = settings.LifetimeSecs;
         clockSkewSecs = Math.Max(settings.ClockSkewSecs, 0);
+
+        if (!settings.Secret.HasText())
+        {
+            secret = [];
+            return;
+        }
+
+        secret = Encoding.UTF8.GetBytes(settings.Secret);
+        ConfigurationError = GetConfigurationError(secret, lifetimeSecs);
+        IsEnabled = ConfigurationError == null;
+    }
+
+    private static string? GetConfigurationError(byte[] secret, int lifetimeSecs)
+    {
+        // The signed value is public, so a short or guessable secret could be found offline from any signed URL
+        if (secret.Length < MinSecretBytes)
+        {
+            return $"AdjunctContentSigning:Secret must be at least {MinSecretBytes} bytes but is {secret.Length}";
+        }
+
+        return lifetimeSecs <= 0
+            ? $"AdjunctContentSigning:LifetimeSecs must be greater than 0 but is {lifetimeSecs}"
+            : null;
     }
 
     /// <summary>
@@ -161,7 +177,10 @@ public class AdjunctContentSigner
             return AdjunctContentSignature.Invalid;
         }
 
-        if (timeProvider.GetUtcNow().ToUnixTimeSeconds() - clockSkewSecs > expires)
+        // Reject expired signatures, and those that expire later than a signature generated now would, so a signed
+        // URL can never be valid for longer than the configured lifetime
+        var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
+        if (now - clockSkewSecs > expires || expires > now + lifetimeSecs + clockSkewSecs)
         {
             return AdjunctContentSignature.Invalid;
         }

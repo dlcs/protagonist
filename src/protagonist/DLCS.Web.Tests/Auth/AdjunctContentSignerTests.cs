@@ -28,11 +28,13 @@ public class AdjunctContentSignerTests
     [Theory]
     [InlineData("short")]
     [InlineData("0123456789abcdef0123456789abcde")]
-    public void Ctor_Throws_IfSecretShorterThan32Bytes(string secret)
+    public void Ctor_DisablesSigning_IfSecretShorterThan32Bytes(string secret)
     {
-        Action action = () => GetSut(new AdjunctContentSigningSettings { Secret = secret }, FixedTime);
+        var sut = GetSut(new AdjunctContentSigningSettings { Secret = secret }, FixedTime);
 
-        action.Should().Throw<ArgumentException>();
+        sut.IsEnabled.Should().BeFalse();
+        sut.ConfigurationError.Should().Contain("Secret must be at least 32 bytes");
+        sut.GetQueryString(AssetId, AdjunctId).Should().BeNull();
     }
 
     [Fact]
@@ -41,14 +43,27 @@ public class AdjunctContentSignerTests
         var sut = GetSut(new AdjunctContentSigningSettings { Secret = "0123456789abcdef0123456789abcdef" }, FixedTime);
 
         sut.IsEnabled.Should().BeTrue();
+        sut.ConfigurationError.Should().BeNull();
     }
 
     [Fact]
-    public void Ctor_Throws_IfLifetimeNotPositive()
+    public void Ctor_NoConfigurationError_IfNoSecretConfigured()
     {
-        Action action = () => GetSut(new AdjunctContentSigningSettings { Secret = Secret, LifetimeSecs = 0 }, FixedTime);
+        var sut = GetSut(new AdjunctContentSigningSettings { LifetimeSecs = 0 }, FixedTime);
 
-        action.Should().Throw<ArgumentException>();
+        sut.IsEnabled.Should().BeFalse();
+        sut.ConfigurationError.Should().BeNull("signing isn't configured, rather than misconfigured");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Ctor_DisablesSigning_IfLifetimeNotPositive(int lifetimeSecs)
+    {
+        var sut = GetSut(new AdjunctContentSigningSettings { Secret = Secret, LifetimeSecs = lifetimeSecs }, FixedTime);
+
+        sut.IsEnabled.Should().BeFalse();
+        sut.ConfigurationError.Should().Contain("LifetimeSecs must be greater than 0");
     }
 
     [Fact]
@@ -113,6 +128,29 @@ public class AdjunctContentSignerTests
         var queryString = GetSut(Settings(), FixedTime).GetQueryString(AssetId, AdjunctId);
 
         var result = GetSut(Settings(), FixedTime.AddSeconds(7)).Validate(Query(queryString), AssetId, AdjunctId);
+
+        result.Should().Be(AdjunctContentSignature.Invalid);
+    }
+
+    [Fact]
+    public void Validate_Valid_IfExpiryWithinLifetimeAndClockSkew()
+    {
+        // Signer's clock 1s ahead of validator's - expiry is lifetime + 1s away
+        var queryString = GetSut(Settings(), FixedTime.AddSeconds(1)).GetQueryString(AssetId, AdjunctId);
+
+        var result = GetSut(Settings(), FixedTime).Validate(Query(queryString), AssetId, AdjunctId);
+
+        result.Should().Be(AdjunctContentSignature.Valid);
+    }
+
+    [Fact]
+    public void Validate_Invalid_IfExpiryLaterThanLifetimeAllows()
+    {
+        // Validly signed, but with a lifetime longer than the validator allows
+        var queryString = GetSut(new AdjunctContentSigningSettings { Secret = Secret, LifetimeSecs = 3600 }, FixedTime)
+            .GetQueryString(AssetId, AdjunctId);
+
+        var result = GetSut(Settings(), FixedTime).Validate(Query(queryString), AssetId, AdjunctId);
 
         result.Should().Be(AdjunctContentSignature.Invalid);
     }

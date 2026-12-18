@@ -5,7 +5,6 @@ using DLCS.Repository;
 using DLCS.Repository.NamedQueries;
 using DLCS.Repository.Strategy.DependencyInjection;
 using DLCS.Web;
-using DLCS.Web.Auth;
 using DLCS.Web.Configuration;
 using DLCS.Web.Handlers;
 using DLCS.Web.Logging;
@@ -21,7 +20,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Orchestrator.Features.Adjuncts;
 using Orchestrator.Features.Files;
 using Orchestrator.Features.Images;
@@ -74,8 +72,7 @@ public class Startup
             .AddSingleton<AdjunctRequestHandler>()
             .AddSingleton<S3ProxyPathGenerator>()
             .AddSingleton<GatewayTokenGenerator>()
-            .AddSingleton(sp => new AdjunctContentSigner(
-                sp.GetRequiredService<IOptions<OrchestratorSettings>>().Value.AdjunctContentSigning))
+            .AddAdjunctContentSigning(orchestratorSettings.AdjunctContentSigning)
             .AddTransient<IAssetPathGenerator, ConfigDrivenAssetPathGenerator>()
             .AddSingleton<AssetRequestProcessor>()
             .AddSingleton<DownstreamDestinationSelector>()

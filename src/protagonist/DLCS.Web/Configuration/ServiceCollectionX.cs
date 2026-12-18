@@ -1,4 +1,5 @@
 ﻿using DLCS.Core.Strings;
+using DLCS.Web.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
@@ -55,4 +56,24 @@ public static class ServiceCollectionX
             }
         });
     }
+
+    /// <summary>
+    /// Add <see cref="AdjunctContentSigner"/>, used to sign and validate requests for an adjunct's content. Logs an
+    /// error if the settings are invalid, in which case signing is disabled
+    /// </summary>
+    /// <param name="services">Current <see cref="IServiceCollection"/></param>
+    /// <param name="settings">Signing settings, from the service's own settings</param>
+    public static IServiceCollection AddAdjunctContentSigning(this IServiceCollection services,
+        AdjunctContentSigningSettings settings)
+        => services.AddSingleton(sp =>
+        {
+            var signer = new AdjunctContentSigner(settings);
+            if (signer.ConfigurationError != null)
+            {
+                sp.GetRequiredService<ILogger<AdjunctContentSigner>>().LogError(
+                    "Adjunct content signing disabled: {SigningError}", signer.ConfigurationError);
+            }
+
+            return signer;
+        });
 }

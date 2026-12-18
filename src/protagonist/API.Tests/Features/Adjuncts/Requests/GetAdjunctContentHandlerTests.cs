@@ -25,16 +25,18 @@ public class GetAdjunctContentHandlerTests
         dbFixture.CleanUp();
     }
 
-    [Fact]
-    public async Task Handle_ReturnsError_WhenSigningNotConfigured()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("short")]
+    public async Task Handle_ReturnsError_WhenSigningEnabled_ButNotConfigured(string? secret)
     {
         // Arrange
-        var assetId = AssetIdGenerator.GetAssetId();
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: $"_{secret?.Length ?? 0}");
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         await dbContext.Images.AddTestAsset(assetId).WithTestAdjunct(adjunctId, origin: "https://example.org/adjunct");
         await dbContext.SaveChangesAsync();
 
-        var sut = GetSut(new AdjunctContentSigningSettings { Enabled = true });
+        var sut = GetSut(new AdjunctContentSigningSettings { Enabled = true, Secret = secret });
 
         // Act
         var result = await sut.Handle(new GetAdjunctContent(assetId, adjunctId), CancellationToken.None);
@@ -65,10 +67,11 @@ public class GetAdjunctContentHandlerTests
     [Theory]
     [InlineData(null)]
     [InlineData("ssssssssssssssssssssssssssssssss")]
+    [InlineData("short")]
     public async Task Handle_ReturnsPublicId_WhenSigningNotEnabled(string? secret)
     {
         // Arrange
-        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: secret == null ? "_nosecret" : "_secret");
+        var assetId = AssetIdGenerator.GetAssetId(assetPostfix: $"_{secret?.Length ?? 0}");
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         await dbContext.Images.AddTestAsset(assetId).WithTestAdjunct(adjunctId, origin: "https://example.org/adjunct");
         await dbContext.SaveChangesAsync();
@@ -80,7 +83,7 @@ public class GetAdjunctContentHandlerTests
 
         // Assert
         result.Entity!.Url.Should().Be($"https://dlcs.example/adjuncts/{assetId}/{adjunctId}",
-            "the publicId is used, which is subject to access control, regardless of whether a secret is configured");
+            "the publicId is used, which is subject to access control, whatever secret is configured");
     }
 
     [Fact]

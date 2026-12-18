@@ -72,7 +72,9 @@ public class GetAdjunctContentHandler(
         var signedPath = contentSigner.GetSignedPath(adjunct.AssetId, adjunct.Id);
         if (signedPath == null)
         {
-            logger.LogError("AdjunctContentSigning:Secret not configured, unable to serve content for {AdjunctIdentifier}",
+            logger.LogError(
+                "Adjunct content signing enabled but unable to sign: {SigningError}. Can't serve content for {AdjunctIdentifier}",
+                contentSigner.ConfigurationError ?? "AdjunctContentSigning:Secret not configured",
                 adjunct.Identifier());
             return FetchEntityResult<AdjunctContentLocation>.Failure(
                 $"Unable to get content location for {adjunct.Identifier()}");

@@ -34,7 +34,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Serilog;
 
 namespace API;
@@ -74,8 +73,7 @@ public class Startup
             .AddSingleton<IEncryption, SHA256>()
             .AddSingleton<JwtAuthHelper>()
             .AddSingleton<DlcsApiAuth>()
-            .AddSingleton(sp => new AdjunctContentSigner(
-                sp.GetRequiredService<IOptions<ApiSettings>>().Value.AdjunctContentSigning))
+            .AddAdjunctContentSigning(apiSettings.AdjunctContentSigning)
             .AddTransient<ClaimsPrincipal>(s => s.GetRequiredService<IHttpContextAccessor>().HttpContext!.User)
             .AddCaching(cacheSettings)
             .AddDataAccess(configuration)
