@@ -505,7 +505,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task PutAdjunct_IgnoresSuppliedUploadedContent()
+    public async Task PutAdjunct_IgnoresSuppliedHosted()
     {
         // Arrange - e.g. a client sending back the JSON from a GET, with 'hosted' changed
         var assetId = AssetIdGenerator.GetAssetId();

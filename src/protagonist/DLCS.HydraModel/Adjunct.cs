@@ -94,7 +94,7 @@ public class Adjunct : DlcsResource
 
     [RdfProperty(Description = "True if content was supplied by POSTing to 'content', rather than from an 'origin' or " +
                                "'externalId'. Omitted otherwise. Set by the platform; ignored if supplied, and not " +
-                               "required when updating the adjunct..",
+                               "required when updating the adjunct.",
         Range = Names.XmlSchema.Boolean, ReadOnly = true, WriteOnly = false)]
     [JsonProperty(Order = 22, PropertyName = "hosted")]
     public bool? Hosted { get; set; }
