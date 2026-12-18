@@ -85,7 +85,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         adjunct.Ingesting.Should().BeTrue();
         adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}");
         adjunct.Content.Should().EndWith($"{assetId.ToApiResourcePath()}/adjuncts/{adjunctId}/content");
-        adjunct.UploadedContent.Should().BeTrue("GET shows content was uploaded");
+        adjunct.Hosted.Should().BeTrue("GET shows content is hosted");
 
         await ShouldBeUploaded(assetId, adjunctId, content, "text/plain");
 
@@ -447,7 +447,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
         adjunct.Label!["en"].Should().ContainSingle("new label");
         adjunct.PublicId.Should().EndWith($"adjuncts/{assetId}/{adjunctId}", "uploaded content is still served");
-        adjunct.UploadedContent.Should().BeTrue("not required to be supplied when updating metadata");
+        adjunct.Hosted.Should().BeTrue("not required to be supplied when updating metadata");
 
         var dbAdjunct = await GetDbAdjunct(assetId, adjunctId);
         dbAdjunct.UploadedContent.Should().EndWith(UploadKey(assetId, adjunctId));
@@ -505,9 +505,9 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
     }
 
     [Fact]
-    public async Task PutAdjunct_IgnoresSuppliedUploadedContent()
+    public async Task PutAdjunct_IgnoresSuppliedHosted()
     {
-        // Arrange - e.g. a client sending back the JSON from a GET, with 'uploadedContent' changed
+        // Arrange - e.g. a client sending back the JSON from a GET, with 'hosted' changed
         var assetId = AssetIdGenerator.GetAssetId();
         var adjunctId = AdjunctIdGenerator.GetAdjunctId();
         await AddCustomerStorage(assetId, numberOfAdjuncts: 1, sizeOfAdjuncts: 1000);
@@ -521,7 +521,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
                               "@type": "Text",
                               "iiifLink": "seeAlso",
                               "mediaType": "text/plain",
-                              "uploadedContent": false
+                              "hosted": false
                             }
                             """;
 
@@ -531,7 +531,7 @@ public class AdjunctContentTests : IClassFixture<ProtagonistAppFactory<Startup>>
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var adjunct = await response.ReadAsHydraResponseAsync<Adjunct>();
-        adjunct.UploadedContent.Should().BeTrue();
+        adjunct.Hosted.Should().BeTrue();
         (await GetDbAdjunct(assetId, adjunctId)).UploadedContent.Should().Be(UploadedAt(assetId, adjunctId));
     }
 

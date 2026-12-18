@@ -338,6 +338,7 @@ public class AdjunctConverterTests
         hydra.PublicId.Should().Be("https://example.com/external-adjunct");
         hydra.Batch.Should().BeNull();
         hydra.Content.Should().BeNull("external adjunct content isn't hosted by the platform");
+        hydra.Hosted.Should().BeFalse("external adjunct content isn't hosted by the platform");
     }
 
     [Fact]
@@ -360,7 +361,7 @@ public class AdjunctConverterTests
 
         // Assert
         hydra.Origin.Should().Be("https://example.com/origin");
-        hydra.UploadedContent.Should().BeNull("omitted unless content was uploaded");
+        hydra.Hosted.Should().BeTrue("content is ingested from origin");
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
         hydra.Content.Should()
@@ -389,6 +390,7 @@ public class AdjunctConverterTests
         hydra.Origin.Should().BeNull();
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().BeNull("there is no content to serve");
+        hydra.Hosted.Should().BeFalse("there is no content yet");
         hydra.Content.Should()
             .Be($"{BaseUrl}/customers/{Customer}/spaces/{Space}/images/{AssetId}/adjuncts/{AdjunctId}/content",
                 "content can be supplied for an adjunct without content");
@@ -416,7 +418,7 @@ public class AdjunctConverterTests
         hydra.ExternalId.Should().BeNull();
         hydra.PublicId.Should().Be("https://dlcs.orch/adjuncts/99/1/test-asset/test-adjunct");
         hydra.Content.Should().NotBeNull();
-        hydra.UploadedContent.Should().BeTrue("only a flag is output, the location is internal");
+        hydra.Hosted.Should().BeTrue("uploaded content is hosted, the location is internal");
     }
 
     [Fact]
