@@ -257,7 +257,7 @@ public class AssetDeliveryPathParserTests
     [InlineData("/iiif-img/99/1/the-astronaut%0D%0Ax-foo:bar/full/!800,400/0/default.jpg")]
     [InlineData("/iiif-img/99/1/the-astronaut%00/full/!800,400/0/default.jpg")]
     [InlineData("/iiif-img/99/1/the-astronaut%7F/full/!800,400/0/default.jpg")]
-    public async Task ParseForHttp_ImageRequest_ThrowsBadRequest_IfAssetPathContainsControlCharacters(string path)
+    public async Task ParseForHttp_ImageRequest_ThrowsBadRequest_IfAssetIdContainsControlCharacters(string path)
     {
         // Arrange
         A.CallTo(() => pathCustomerRepository.GetCustomerPathElement("99"))
@@ -268,6 +268,21 @@ public class AssetDeliveryPathParserTests
 
         // Assert
         (await action.Should().ThrowAsync<HttpException>()).Which.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ParseForHttp_AdjunctRequest_AllowsControlCharacters_InAdjunctId()
+    {
+        // Arrange - only the asset id is written to response headers. API doesn't prevent these in adjunct ids
+        A.CallTo(() => pathCustomerRepository.GetCustomerPathElement("99"))
+            .Returns(new CustomerPathElement(99, "Test-Customer"));
+
+        // Act
+        var request = await sut.ParseForHttp<AdjunctDeliveryRequest>("/adjuncts/99/1/the-astronaut/notes%091");
+
+        // Assert
+        request.AssetId.Should().Be("the-astronaut");
+        request.AdjunctId.Should().Be("notes\t1");
     }
 
     [Theory]
