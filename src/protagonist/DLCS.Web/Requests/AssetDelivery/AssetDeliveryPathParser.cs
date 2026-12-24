@@ -142,6 +142,7 @@ public partial class AssetDeliveryPathParser : IAssetDeliveryPathParser
         var space = parts[defaultSpacesIndex + versionOffset];
         request.Space = int.Parse(space);
         request.AssetPath = GetAssetPath(parts, versionOffset);
+        EnsureNoControlCharacters(request.AssetPath);
         request.AssetId = request.AssetPath.Split("/")[0];
         request.BasePath =
             GenerateBasePath(request.RoutePrefix, request.CustomerPathValue, space, isVersioned, versionCandidate);
@@ -158,6 +159,19 @@ public partial class AssetDeliveryPathParser : IAssetDeliveryPathParser
     {
          var assetPath = string.Join("/", parts.Skip(3 + versionOffset));
          return AssetIdClean().Replace(assetPath, string.Empty);
+    }
+
+    /// <summary>
+    /// Control characters are never valid in an asset path. They can't be written to response headers (x-asset-id) and
+    /// break parsing of S3 error responses. The path has been decoded twice by this point (by server + this class) so
+    /// a value like "foo_%2504d.jp2", from an unfilled "foo_%04d.jp2" template, will contain one.
+    /// </summary>
+    private static void EnsureNoControlCharacters(string assetPath)
+    {
+        if (assetPath.Any(char.IsControl))
+        {
+            throw new FormatException("Asset path contains control characters");
+        }
     }
 
     private static string GenerateBasePath(string route, string customer, string space, bool isVersioned,

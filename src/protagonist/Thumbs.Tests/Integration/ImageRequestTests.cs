@@ -52,6 +52,20 @@ public class ImageRequestTests : IClassFixture<ProtagonistAppFactory<Startup>>
             $"Requested format '{format}' not supported, use 'jpg'");
     }
 
+    [Fact]
+    public async Task GetThumbnail_Returns400_IfAssetIdContainsControlCharacter()
+    {
+        // Arrange - "%2504d" is "%04d" once decoded by the server, path parsing decodes that again to 0x04 + "d"
+        const string path = "thumbs/99/1/image_%2504d.jp2/full/200,150/0/default.jpg";
+
+        // Act
+        var response = await httpClient.GetAsync(path);
+
+        // Assert
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Headers.Should().NotContainKey("x-asset-id");
+    }
+
     [Theory]
     [InlineData("bitonal")]
     [InlineData("gray")]
